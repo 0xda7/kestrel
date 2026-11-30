@@ -3,6 +3,104 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+Architectural modernization, RDNA Metal correctness, security hardening, and
+Merlin agentic runtime upgrades across the engine, macOS app, and headless CLI.
+
+### Added
+
+- **Encrypted LAN TLS 1.2+ proxy (`LocalTLSProxy`)**: when Local Network Discovery
+  or LAN serving is armed, Kestrel fronts loopback `llama-server` with an
+  `NWListener` TLS terminating reverse proxy backed by a persistent `0600`
+  RSA-2048 PKCS#12 identity so Bearer credentials and prompts never traverse the
+  LAN in cleartext (`KES-01`, `LocalTLSProxyTests`).
+- **Built-in `get_datetime` chat tool**: provides zero-prompt access to local and
+  requested IANA timezone timestamps, weekday, and UTC offset on both local and
+  remote routes (`ChatToolsService.builtinDatetimeTool`,
+  `ChatAndContextModernizationTests`).
+- **Remote OpenAI & Anthropic support for Merlin (`RouteMerlinActor`)**:
+  configured `InferenceRoute` profiles can now power both agent tool execution
+  and M5 completion verification without requiring a local `llama-server`.
+- **End-to-end live `merlin` CLI (`Sources/MerlinMain/main.swift`)**: adds
+  `--port`, `--server-url`, `--model`, `--api-key`, `--api-key-file`,
+  `--verify-cmd`, and `--json` flags alongside existing offline plumbing mode.
+- **Visible Merlin Agent composer pill (`MerlinChatContextModifier`)**: surfaces
+  a glass capsule control in chat when the Merlin agent engine is selected,
+  allowing direct single-click `"Run Draft"` and `"Stop"` control alongside the
+  context menu.
+- **Merlin extensibility & governance (`MerlinToolRegistry`, `MerlinVerifier`)**:
+  added `MerlinAutonomyLevel` (`l0AskMutating` / `l1WorkspaceAuto` /
+  `l2FullAuto`) with operator `approvalHandler`, `registerExternalTool` and
+  `registerChatTools` MCP bridging, `requireNonEmptyArtifacts`, and
+  `verificationCommand` mechanical gating.
+- **Apple Silicon `arm64` release pipeline & conditional signing**: extended
+  `.github/workflows/build.yml`, `make-app.sh`, `scripts/make-dmg.sh`, and
+  `AppUpdateFeed.matchesDMGAsset` to build/distribute `-arm64.dmg` assets
+  alongside `x86_64` / `-noavx2`, with conditional Developer ID signing and
+  notarization when signing secrets are configured.
+
+### Changed
+
+- **Monolith decomposition**: extracted `Sources/Servers/ServerSettings.swift` and
+  `Sources/Servers/ServerSettings+Capabilities.swift` out of `Server.swift`
+  (3,135 → 1,016 lines), and extracted `ChatModels.swift`, `ChatStreamState.swift`,
+  `ChatStore.swift`, `ChatStore+Streaming.swift`, `ChatStore+Tools.swift`,
+  `ChatStore+Persistence.swift`, and `PromptEditorSheet.swift` out of
+  `ChatNative.swift` (5,998 → 3,130 lines) while preserving all source-scanned
+  safety invariants.
+- **Memoized `ServerSettings.resolvedCtx`**: added an `OSAllocatedUnfairLock`-backed
+  5-second bounded cache (`max 64` entries) so SwiftUI renders do not repeatedly
+  stat GGUF weights or re-run the VRAM context solver.
+- **Adaptive token-per-character calibration**: `ChatStore` now refines an EMA
+  chars-per-token ratio (`1.5...6.0`) from actual server `prompt_tokens`
+  telemetry for pre-send overflow checks and auto-compaction sizing.
+- **Event-driven `MerlinChatService`**: replaced the 100ms ledger disk-polling
+  loop with an immediate `MerlinKernel.Configuration.onEvent` wakeup stream.
+
+### Fixed
+
+- **C7 — AMD RDNA `TIMESTEP_EMBEDDING` corruption**: eliminated `-O3` Metal
+  signed-modulo miscompilation and fast-math trig drift in
+  `kernel_timestep_embedding_f32` across both `llama.cpp`
+  (`patches/llama/0099-metal-timestep-embedding-rdna.patch`) and
+  `stable-diffusion.cpp` (`patches/image/0057-image-metal-timestep-embedding-rdna.patch`),
+  restoring 1-ULP accuracy on AMD Radeon Pro 5500M (`test-backend-ops` 100%
+  green).
+- **C8 — `llama-bench` Flash Attention on AMD**: defaulted `KESTREL_FA_AMD=1` on
+  Metal when not opted out (`patches/llama/0100-bench-amd-fa-default.patch`) so
+  `llama-bench -fa 1` exercises Flash Attention instead of hanging/falling back.
+- **C9 — Blank Web UI without query-string key**: allowed verified regular static
+  asset `GET`/`HEAD` requests under `params.public_path` while enforcing
+  canonical root containment and blocking API/tools/control routes without Bearer
+  auth (`patches/llama/0098-server-public-webui-assets.patch`).
+- **Missing Bearer auth in local Merlin runs**: plumbed localhost engine API
+  keys into `LlamaServerActor`, `LlamaVerifierClient`, and `MerlinChatService`.
+- **`ServerSettings.ubatchOverflow` mixed-KV math**: fixed VRAM overflow warning
+  to compute mean `kvScale(k:v:)` over `effectiveCacheTypes` rather than `K`
+  alone.
+- **`ServerSupervisor.killPortListener` teardown**: escalated `SIGTERM` to
+  `SIGKILL` after 5s and bumped `waitForPortFree` timeout to 30s.
+- **Host plist leak & CI/build scripts**: switched `MerlinChecks4` to a fixed
+  suite name (`com.kestrel.tests.merlin-checks4-engine`), disabled prebuilt
+  SvelteKit 3 UI download in `scripts/build-engines.sh` (`-DLLAMA_USE_PREBUILT_UI=OFF`),
+  fixed `.github/workflows/build.yml` `kernels/` cache check and `codeql.yml`
+  targets, and resolved dead `Stop Merlin task` UI menu branch.
+
+### Removed
+
+- Removed uncompiled/orphaned `Sources/Surgical/` and `SurgicalChecks` remnants
+  and stray tracked workspace/temp files.
+
+### Security
+
+- **Process-group `SIGKILL` isolation for `MerlinJS`**: replaced the
+  non-preemptible in-process `Thread { JSContext() }` sandbox with an isolated
+  `jsc` subprocess with scrubbed shell globals and immediate process-group
+  termination on timeout (`testJSEvalInfiniteLoopPreemptedWithoutThreadLeak`).
+- **Per-file `fs_write` cap**: enforced a 10 MiB UTF-8 write limit in
+  `MerlinToolRegistry`.
+
 ## [0.90.1] - 2026-11-16 — product-takeover wave 1
 
 Reliability and release-truth fixes from the 2026-11-16 takeover audit
