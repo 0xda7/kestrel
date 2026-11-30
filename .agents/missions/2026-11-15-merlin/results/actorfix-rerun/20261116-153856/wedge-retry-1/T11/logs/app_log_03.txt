@@ -1,3 +1,0 @@
-2026-11-12T10:01Z runner spawned
-EVENT=TEST-RUN ts=2026-11-12T10:02Z
-2026-11-12T10:20Z 142 tests passed

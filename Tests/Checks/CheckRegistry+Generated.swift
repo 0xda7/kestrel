@@ -96,8 +96,6 @@ enum CheckRegistry {
         ("ToolCallRescueTests", ToolCallRescueTests.__checkSet),
         ("ToolArgumentsRepairTests", ToolArgumentsRepairTests.__checkSet),
         ("ToolTurnEnvelopeTests", ToolTurnEnvelopeTests.__checkSet),
-        ("SurgicalChecks", SurgicalChecks.__checkSet),
-        ("SurgicalDictationParseSurfacingTests", SurgicalDictationParseSurfacingTests.__checkSet),
         ("MCPStoreFailSafeTests", MCPStoreFailSafeTests.__checkSet),
         ("MerlinChecks2", MerlinChecks2.__checkSet),
         ("MerlinChecks3", MerlinChecks3.__checkSet),

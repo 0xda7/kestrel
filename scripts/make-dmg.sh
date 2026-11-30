@@ -13,10 +13,13 @@ APP="dist/Kestrel.app"
 
 [ -d "$APP" ] || { echo "$APP not found — run ./make-app.sh first"; exit 1; }
 
-# The no-AVX2 legacy build ships as a distinctly named DMG so it stays on its own
-# update channel. Read the variant straight from the built bundle (single source).
+# Keep each CPU/ISA channel on a distinct DMG name. Read variants straight
+# from the built bundle (single source).
 SUFFIX=""
-if /usr/libexec/PlistBuddy -c "Print :KestrelNoAVX2" "$APP/Contents/Info.plist" 2>/dev/null | grep -qi true; then
+BUNDLED_ARCH=$(/usr/libexec/PlistBuddy -c "Print :KestrelArch" "$APP/Contents/Info.plist" 2>/dev/null || true)
+if [ "$BUNDLED_ARCH" = "arm64" ]; then
+    SUFFIX="-arm64"
+elif /usr/libexec/PlistBuddy -c "Print :KestrelNoAVX2" "$APP/Contents/Info.plist" 2>/dev/null | grep -qi true; then
     SUFFIX="-noavx2"
 fi
 DMG="dist/Kestrel-$VERSION$SUFFIX.dmg"

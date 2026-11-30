@@ -100,15 +100,14 @@ final class UpdateChecker: ObservableObject {
             latestVersion = remote
             releaseURL = (obj["html_url"] as? String).flatMap(URL.init(string:))
             if let assets = obj["assets"] as? [[String: Any]] {
-                // A release carries both DMGs (AVX2 + no-AVX2, suffix "-noavx2").
-                // Each build stays on its own channel: pick the asset matching this
-                // bundle's variant so a no-AVX2 install never grabs an AVX2 DMG.
+                // Pick the asset matching this bundle's architecture/ISA channel
+                // so arm64, x86_64 AVX2, and x86_64 no-AVX2 stay on separate channels.
                 for asset in assets {
                     guard let name = asset["name"] as? String,
                           let urlString = asset["browser_download_url"] as? String,
                           let url = URL(string: urlString) else { continue }
-                    if name.hasSuffix(".dmg"),
-                       name.contains("-noavx2") == AppInfo.isNoAVX2 { dmgURL = url }
+                    if Self.matchesDMGAsset(name, noAVX2: AppInfo.isNoAVX2,
+                                            isArm64: Self.runningOnArm64) { dmgURL = url }
                     if name == "checksums.txt" { checksumsURL = url }
                 }
             }
@@ -191,6 +190,25 @@ final class UpdateChecker: ObservableObject {
         } catch {
             installError = error.localizedDescription
         }
+    }
+
+    nonisolated static var runningOnArm64: Bool {
+        #if arch(arm64)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// Selects the release DMG belonging to this install's CPU/ISA channel so
+    /// Apple Silicon (`-arm64`), legacy pre-AVX2 Intel (`-noavx2`), and
+    /// standard x86_64 AVX2 builds never cross-install an incompatible binary.
+    nonisolated static func matchesDMGAsset(_ name: String, noAVX2: Bool, isArm64: Bool) -> Bool {
+        guard name.hasSuffix(".dmg") else { return false }
+        let assetIsArm64 = name.contains("-arm64")
+        guard assetIsArm64 == isArm64 else { return false }
+        if isArm64 { return true }
+        return name.contains("-noavx2") == noAVX2
     }
 
     /// The expected SHA-256 digest a release's checksums listing publishes

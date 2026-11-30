@@ -209,6 +209,24 @@ final class UpdateSwapSafetyTests: CheckCase {
             UpdateChecker.expectedChecksum(in: "leading1 trailing  Kestrel-0.82.dmg\n", forDMGBasename: "Kestrel-0.82.dmg"),
             "leading1")
     }
+
+    func testMatchesDMGAssetSeparatesArm64StandardAndNoAVX2Channels() {
+        let standard = "Kestrel-v0.91.0.dmg"
+        let noavx2 = "Kestrel-v0.91.0-noavx2.dmg"
+        let arm64 = "Kestrel-v0.91.0-arm64.dmg"
+
+        XCTAssertTrue(UpdateChecker.matchesDMGAsset(standard, noAVX2: false, isArm64: false))
+        XCTAssertFalse(UpdateChecker.matchesDMGAsset(noavx2, noAVX2: false, isArm64: false))
+        XCTAssertFalse(UpdateChecker.matchesDMGAsset(arm64, noAVX2: false, isArm64: false))
+
+        XCTAssertTrue(UpdateChecker.matchesDMGAsset(noavx2, noAVX2: true, isArm64: false))
+        XCTAssertFalse(UpdateChecker.matchesDMGAsset(standard, noAVX2: true, isArm64: false))
+        XCTAssertFalse(UpdateChecker.matchesDMGAsset(arm64, noAVX2: true, isArm64: false))
+
+        XCTAssertTrue(UpdateChecker.matchesDMGAsset(arm64, noAVX2: false, isArm64: true))
+        XCTAssertFalse(UpdateChecker.matchesDMGAsset(standard, noAVX2: false, isArm64: true))
+        XCTAssertFalse(UpdateChecker.matchesDMGAsset(noavx2, noAVX2: false, isArm64: true))
+    }
 }
 
 // MARK: - Generated registration (port from XCTest)
@@ -231,5 +249,6 @@ extension UpdateSwapSafetyTests {
             .init(name: "testChecksumMatcherExtractsThePublishedDigestForTheDMGBasename") { $0.testChecksumMatcherExtractsThePublishedDigestForTheDMGBasename() },
             .init(name: "testChecksumMatcherFailsClosedWhenNoLineCoversTheAsset") { $0.testChecksumMatcherFailsClosedWhenNoLineCoversTheAsset() },
             .init(name: "testChecksumMatcherPinsMalformedLines") { $0.testChecksumMatcherPinsMalformedLines() },
+            .init(name: "testMatchesDMGAssetSeparatesArm64StandardAndNoAVX2Channels") { $0.testMatchesDMGAssetSeparatesArm64StandardAndNoAVX2Channels() },
         ])
 }

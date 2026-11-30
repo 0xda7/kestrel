@@ -1,3 +1,0 @@
-2026-11-12T08:55Z service boot ok
-EVENT=BUILD-START ts=2026-11-12T09:14Z
-2026-11-12T09:15Z compile flags: -O2

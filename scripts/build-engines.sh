@@ -129,6 +129,10 @@ CMAKE_FLAGS=(
     # The server binds to localhost only; skip OpenSSL so static cross-builds
     # don't pick up host-arch Homebrew libraries on CI runners.
     -DLLAMA_OPENSSL=OFF
+    # Kestrel bundles its own rebranded Web UI in Assets/web-ui (served via
+    # --path). Fetching moving "latest" UI tarballs from HuggingFace breaks
+    # reproducible builds whenever upstream changes asset filenames.
+    -DLLAMA_USE_PREBUILT_UI=OFF
 )
 
 # pin every ISA flag in both variants: with GGML_NATIVE=OFF ggml's defaults follow the build
@@ -169,6 +173,7 @@ build_engine() {
     done
 
     reset_stale_cmake_cache build-static
+    rm -rf build-static/tools/ui/dist
     cmake -B build-static "${CMAKE_FLAGS[@]}"
     cmake --build build-static --config Release -j "$(sysctl -n hw.ncpu)" -t llama-server llama-bench llama-perplexity test-backend-ops
 

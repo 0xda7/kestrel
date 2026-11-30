@@ -30,10 +30,11 @@ grep -q "static let versionFallback = \"$VERSION\"" Sources/App/AboutTab.swift |
     echo "error: failed to stamp version $VERSION into Sources/App/AboutTab.swift" >&2; exit 1; }
 echo "version: $VERSION"
 
-# Stamp the no-AVX2 variant so the updater keeps it on its own channel (an AVX2 DMG
-# would SIGILL on those CPUs). Set via KESTREL_NO_AVX2=1 alongside build-engines.sh.
+# Stamp target architecture and no-AVX2 variant so the updater keeps each build on
+# its own release channel (an AVX2 DMG would SIGILL on pre-AVX2 CPUs; arm64 stays separate).
+TARGET_ARCH="${KESTREL_ARCH:-$(uname -m)}"
 NOAVX2=$([ "$KESTREL_NO_AVX2" = "1" ] && echo true || echo false)
-echo "no-AVX2 variant: $NOAVX2"
+echo "target arch: $TARGET_ARCH, no-AVX2 variant: $NOAVX2"
 
 if [ "$KESTREL_ARCH" = "universal" ]; then
     swift build -c release --product Kestrel --arch x86_64 --arch arm64
@@ -177,6 +178,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleExecutable</key>      <string>Kestrel</string>
     <key>CFBundleVersion</key>         <string>$VERSION</string>
     <key>CFBundleShortVersionString</key> <string>$VERSION</string>
+    <key>KestrelArch</key>                <string>$TARGET_ARCH</string>
     <key>KestrelNoAVX2</key>              <$NOAVX2/>
     <key>CFBundlePackageType</key>     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>  <string>14.0</string>
@@ -236,8 +238,15 @@ for exe in "$APP/Contents/Resources/bin/"*(N) "$APP/Contents/Resources/bin-image
     fi
 done
 
-[ -x "$APP/Contents/Resources/bin/llama-server" ] && codesign --force -s - "$APP/Contents/Resources/bin/"*(.N)
-[ -x "$APP/Contents/Resources/bin-image/sd-cli" ] && codesign --force -s - "$APP/Contents/Resources/bin-image/"*(N)
-[ -x "$APP/Contents/Resources/bin-audio/whisper-cli" ] && codesign --force -s - "$APP/Contents/Resources/bin-audio/"*(N)
-codesign --force -s - "$APP"
+if [ -n "${DEVELOPER_ID_APPLICATION:-}" ]; then
+    SIGN_ARGS=(--force --options runtime --timestamp -s "$DEVELOPER_ID_APPLICATION")
+    echo "codesigning with Developer ID: $DEVELOPER_ID_APPLICATION"
+else
+    SIGN_ARGS=(--force -s -)
+fi
+
+[ -x "$APP/Contents/Resources/bin/llama-server" ] && codesign "${SIGN_ARGS[@]}" "$APP/Contents/Resources/bin/"*(.N)
+[ -x "$APP/Contents/Resources/bin-image/sd-cli" ] && codesign "${SIGN_ARGS[@]}" "$APP/Contents/Resources/bin-image/"*(N)
+[ -x "$APP/Contents/Resources/bin-audio/whisper-cli" ] && codesign "${SIGN_ARGS[@]}" "$APP/Contents/Resources/bin-audio/"*(N)
+codesign "${SIGN_ARGS[@]}" "$APP"
 echo "Done: $APP"

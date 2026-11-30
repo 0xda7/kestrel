@@ -55,11 +55,13 @@ jobs:
         run: |
           TITLE="Weekly engine bump: the patch series no longer applies"
           BODY=/tmp/series.md
+          gh label create "area: engine/metal" --color "d93f0b" --description "Engine & Metal patch series" --force || true
           EXISTING=$(gh issue list --state open --search "$TITLE in:title" --json number -q '.[0].number')
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --body-file "$BODY"
           else
-            gh issue create --title "$TITLE" --body-file "$BODY" --label "area: engine/metal"
+            gh issue create --title "$TITLE" --body-file "$BODY" --label "area: engine/metal" \
+              || gh issue create --title "$TITLE" --body-file "$BODY"
           fi
           echo "the series does not apply to ${{ steps.upstream.outputs.sha }}; see the job summary" >&2
           exit 1

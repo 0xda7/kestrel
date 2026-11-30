@@ -385,9 +385,11 @@ final class MerlinChecks4: CheckCase {
     // MARK: - Toggle default (read through the view's API)
 
     func testToggleDefaultsToClassicThroughTheViewAPI() {
-        // A scratch defaults suite: never the operator's real UserDefaults.
-        let suiteName = "merlin-checks4-engine-\(UUID().uuidString)"
+        // A fixed scratch defaults suite: never the operator's real UserDefaults,
+        // and never a per-run UUID that leaves orphaned binary plists in ~/Library/Preferences.
+        let suiteName = "com.kestrel.tests.merlin-checks4-engine"
         let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         XCTAssertEqual(MerlinChatService.configuredEngine(defaults: defaults), .classic,
                        "with no stored value the engine reads classic (AMENDMENT 3)")
