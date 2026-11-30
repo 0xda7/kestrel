@@ -2307,6 +2307,8 @@ final class ServerController: ObservableObject {
     /// Model whose running engine actually has DFlash engaged, nil otherwise.
     @Published private(set) var activeDflashModelPath: String?
     @Published var dflashAcceptance: Double?
+    /// HTTPS port exposed by the LAN TLS reverse proxy while LAN discovery is active.
+    @Published private(set) var activeTLSPort: Int?
 
     private var process: Process?
     private var healthTask: Task<Void, Never>?
@@ -2318,6 +2320,7 @@ final class ServerController: ObservableObject {
     private var retryWithoutMmproj = false
     private var currentPort = 8080
     private var discoveryService: NetService?
+    private var tlsProxy: LocalTLSProxy?
     private var discoveryEnabled = false
     private let fileLog = RotatingFileLog(name: "server.log")
     /// Pre-warm slot 0 across restarts for external clients (VS Code/Cline resend a
@@ -3059,11 +3062,36 @@ final class ServerController: ObservableObject {
     private func startDiscoveryIfNeeded(port: Int) {
         guard discoveryEnabled else { return }
         stopDiscovery()
+        if let upstreamPort = UInt16(exactly: port), upstreamPort > 0 {
+            let preferredTLSPort: UInt16 = port + 443 <= 65535 ? UInt16(port + 443) : 0
+            do {
+                let proxy = LocalTLSProxy(listenPort: preferredTLSPort, upstreamPort: upstreamPort)
+                let boundPort = try proxy.start()
+                tlsProxy = proxy
+                activeTLSPort = Int(boundPort)
+                consume("\n[Kestrel] LAN TLS proxy listening on https://0.0.0.0:\(boundPort) -> http://127.0.0.1:\(port)\n")
+            } catch {
+                // Fall back to an ephemeral port if preferredTLSPort was already taken.
+                do {
+                    let fallback = LocalTLSProxy(listenPort: 0, upstreamPort: upstreamPort)
+                    let boundPort = try fallback.start()
+                    tlsProxy = fallback
+                    activeTLSPort = Int(boundPort)
+                    consume("\n[Kestrel] LAN TLS proxy listening on https://0.0.0.0:\(boundPort) -> http://127.0.0.1:\(port)\n")
+                } catch {
+                    AppLog.server.error("LAN TLS proxy failed to start: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
         let service = NetService(domain: "local.", type: "_http._tcp.", name: "Kestrel API", port: Int32(port))
         var txt: [String: Data] = [
             "path": Data("/v1".utf8),
             "protocol": Data("openai-compatible".utf8),
         ]
+        if let tlsPort = activeTLSPort {
+            txt["tls_port"] = Data("\(tlsPort)".utf8)
+            txt["scheme"] = Data("https".utf8)
+        }
         // Advertise protection only when it exists; never broadcast
         // "auth: none" to the LAN (KES-02).
         if ServerSettings.apiKeyGateArmed() {
@@ -3077,6 +3105,9 @@ final class ServerController: ObservableObject {
     private func stopDiscovery() {
         discoveryService?.stop()
         discoveryService = nil
+        tlsProxy?.stop()
+        tlsProxy = nil
+        activeTLSPort = nil
     }
 
     private func consume(_ text: String) {

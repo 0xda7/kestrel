@@ -1123,14 +1123,28 @@ final class ServerSupervisor: @unchecked Sendable {
 
     // MARK: process/port plumbing (synchronous; called off the run path)
 
-    /// Signals SIGTERM to each listener pid directly — no helper subprocess
-    /// (a pipe-backed Process can deadlock on a pipe nobody drains).
+    /// Terminates each listener pid with bounded escalation: SIGTERM first,
+    /// then SIGKILL if still listening after 5 s, avoiding the stale-port
+    /// relaunch race when a hung server ignores or slowly drains SIGTERM.
     private func killPortListener() {
-        for pid in portListenerPIDs() {
+        let initial = portListenerPIDs()
+        if initial.isEmpty {
+            log("no listener found on port \(port)")
+            return
+        }
+        for pid in initial {
             kill(pid_t(pid), SIGTERM)
             log("sent SIGTERM to port listener pid \(pid)")
         }
-        if portListenerPIDs().isEmpty { log("no listener found on port \(port)") }
+        let termDeadline = Date().addingTimeInterval(5)
+        while Date() < termDeadline {
+            if portListenerPIDs().isEmpty { return }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        for pid in portListenerPIDs() {
+            kill(pid_t(pid), SIGKILL)
+            log("escalated to SIGKILL for port listener pid \(pid)")
+        }
     }
 
     /// `lsof -t -sTCP:LISTEN` with a hard timeout: a wedged read (the smoke
@@ -1168,7 +1182,7 @@ final class ServerSupervisor: @unchecked Sendable {
             .compactMap { Int($0) }
     }
 
-    private func waitForPortFree(timeout: TimeInterval = 10) -> Bool {
+    private func waitForPortFree(timeout: TimeInterval = 30) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if portListenerPIDs().isEmpty { return true }

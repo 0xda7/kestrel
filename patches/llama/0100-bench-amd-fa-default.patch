@@ -1,0 +1,103 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index f67a6431f..fddfafc35 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -2246,17 +2246,18 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+                 return false;
+             }
+             // AMD dGPUs report no simdgroup_mm and miscompile the upstream vec kernel, so FA is
+             // allowed only for the KV pairs our own vec kernel instantiates. This sits before
+             // the K==V gate because that kernel takes K and V independently.
+             const bool fa_amd_width_ok = dev->props.simd_width == 32
+                 ? has_simdgroup_reduction
+                 : wave64_decode;
+-            if (KESTREL_ENV("KESTREL_FA_AMD") != NULL &&
++            const char * fa_amd_env = KESTREL_ENV("KESTREL_FA_AMD");
++            if (fa_amd_env != NULL && strcmp(fa_amd_env, "0") != 0 &&
+                 !has_simdgroup_mm && fa_amd_width_ok &&
+                 (op->src[0]->ne[0] % 32 == 0 || op->src[0]->ne[0] == 72 ||
+                  op->src[0]->ne[0] == 40 || op->src[0]->ne[0] == 80 || op->src[0]->ne[0] == 160)) {
+                 float max_bias = 0.0f;
+                 float softcap  = 0.0f;
+                 memcpy(&max_bias, ((const int32_t *) op->op_params) + 1, sizeof(float));
+                 memcpy(&softcap,  ((const int32_t *) op->op_params) + 2, sizeof(float));
+                 const enum ggml_type kt = op->src[1]->type;
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index 38410f05a..cc98b4312 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -4924,17 +4924,18 @@ int ggml_metal_op_flash_attn_ext(ggml_metal_op_t ctx, int idx) {
+         ? props_dev->has_simdgroup_reduction
+         : props_dev->wave64_decode;
+     // sparse attention (QSA / DeepSeek-V4): the mask already carries the selection, the
+     // index kernel compacts it and the vec kernel walks the list instead of the whole cache
+     const int amd_n_kv_max = ggml_metal_op_flash_attn_ext_n_kv_max_sparse(op);
+     const bool amd_sparse  = amd_n_kv_max > 0 && ne01 == 1;
+     const int amd_n_kv_pad = amd_sparse ? GGML_PAD(amd_n_kv_max, OP_FLASH_ATTN_EXT_VEC_NCPSG) : 0;
+ 
+-    if (KESTREL_ENV("KESTREL_FA_AMD") != NULL && fa_amd_pipeline[0] != '\0' &&
++    const char * fa_amd_env = KESTREL_ENV("KESTREL_FA_AMD");
++    if (fa_amd_env != NULL && strcmp(fa_amd_env, "0") != 0 && fa_amd_pipeline[0] != '\0' &&
+         !props_dev->has_simdgroup_mm && fa_amd_width_ok &&
+         !has_bias && !has_scap) {
+ 
+         ggml_metal_kargs_flash_attn_ext_amd args = {
+             /*.ne01          =*/ ne01,
+             /*.ne02          =*/ ne02,
+             /*.ne03          =*/ ne03,
+             /*.nb01          =*/ nb01,
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 37b1417b7..8f7280429 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -2995,18 +2995,19 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+     // partial offload leaves in host memory keep flash attention
+     const ggml_tensor * v_alloc = v;
+     while (v_alloc != nullptr && v_alloc->buffer == nullptr) {
+         v_alloc = v_alloc->view_src;
+     }
+     const bool decomposed_v_on_device =
+         !ggml_is_quantized(v->type) ||
+         (v_alloc != nullptr && !ggml_backend_buft_is_host(ggml_backend_buffer_get_type(v_alloc->buffer)));
++    const char * fa_amd_env = getenv("KESTREL_FA_AMD");
+     const bool amd_prefill_decomposed =
+-        getenv("KESTREL_FA_AMD") != nullptr &&
++        fa_amd_env != nullptr && strcmp(fa_amd_env, "0") != 0 &&
+         decomposed_v_on_device &&
+         getenv("KESTREL_FA_AMD_PREFILL_DECOMPOSED_DISABLE") == nullptr &&
+         getenv("KESTREL_FA_AMD_HEAD64_PREFILL_DISABLE") == nullptr &&
+         metal_simd_width != nullptr &&
+         // wave64 validated on GCN/Vega (parity + long-prompt wins); hatch opts out
+         (strcmp(metal_simd_width, "32") == 0 ||
+          (strcmp(metal_simd_width, "64") == 0 && getenv("KESTREL_W64_PREFILL_DISABLE") == nullptr)) &&
+         n_tokens > decomposed_min_tokens && measured_head_size &&
+diff --git a/tools/llama-bench/llama-bench.cpp b/tools/llama-bench/llama-bench.cpp
+index d3841bad2..c4aa40640 100644
+--- a/tools/llama-bench/llama-bench.cpp
++++ b/tools/llama-bench/llama-bench.cpp
+@@ -2296,16 +2296,25 @@ static std::unique_ptr<printer> create_printer(output_formats format) {
+ // satisfies -Wmissing-declarations
+ int llama_bench(int argc, char ** argv);
+ 
+ int llama_bench(int argc, char ** argv) {
+     std::setlocale(LC_NUMERIC, "C");
+     // try to set locale for unicode characters in markdown
+     std::setlocale(LC_CTYPE, ".UTF-8");
+ 
++#ifdef __APPLE__
++    // Route Metal flash-attention through Kestrel's AMD kernel by default unless
++    // explicitly disabled (KESTREL_FA_AMD=0 / KESTREL_FA_AMD_DISABLE), preventing
++    // `-fa 1` from falling back attention layers onto the CPU over PCIe.
++    if (getenv("KESTREL_FA_AMD") == nullptr && getenv("KESTREL_FA_AMD_DISABLE") == nullptr) {
++        setenv("KESTREL_FA_AMD", "1", 0);
++    }
++#endif
++
+ #if !defined(NDEBUG)
+     fprintf(stderr, "warning: asserts enabled, performance may be affected\n");
+ #endif
+ 
+ #if (defined(_MSC_VER) && defined(_DEBUG)) || (!defined(_MSC_VER) && !defined(__OPTIMIZE__))
+     fprintf(stderr, "warning: debug build, performance may be affected\n");
+ #endif
+ 

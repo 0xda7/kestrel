@@ -1,0 +1,32 @@
+diff --git a/ggml/src/ggml-metal/kernels/misc.metal b/ggml/src/ggml-metal/kernels/misc.metal
+index 9788c5e56..399b2bdd1 100644
+--- a/ggml/src/ggml-metal/kernels/misc.metal
++++ b/ggml/src/ggml-metal/kernels/misc.metal
+@@ -242,23 +242,23 @@ kernel void kernel_timestep_embedding_f32(
+     uint3   ntg[[threads_per_threadgroup]]) {
+ 
+     int i = tgpig.x;
+     device float * embed_data = (device float *)(dst + i*args.nb1);
+ 
+     int half_ = args.dim / 2;
+     for (int j = tpitg.x; j < half_; j += ntg.x) {
+         float timestep = ((device float *)src0)[i];
+-        float freq = (float)exp(-log((float)args.max_period) * j / half_);
++        float freq = precise::exp(-precise::log((float)args.max_period) * (float)j / (float)half_);
+         float arg = timestep * freq;
+-        embed_data[j        ] = cos(arg);
+-        embed_data[j + half_] = sin(arg);
++        embed_data[j        ] = precise::cos(arg);
++        embed_data[j + half_] = precise::sin(arg);
+     }
+ 
+-    if (args.dim % 2 != 0 && tpitg.x == 0) {
++    if ((args.dim - 2 * half_) != 0 && tpitg.x == 0) {
+         embed_data[2 * half_] = 0.f;
+     }
+ }
+ 
+ kernel void kernel_opt_step_adamw_f32(
+         constant    ggml_metal_kargs_opt_step_adamw & args,
+         device       float * x,
+         device const float * g,

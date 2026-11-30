@@ -357,6 +357,8 @@ build_image_engine() {
     # Half partials as an opt-in: float stays the default because some models overflow half,
     # and the app sets KESTREL_MM_ACC_HALF only for the models checked with it.
     git apply --include='ggml/src/ggml-metal/*' -p1 "$ROOT/patches/image/0056-image-metal-half-partials.patch"
+    # Fix RDNA -O3 miscompilation of odd-dim guard + trig precision in timestep_embedding.
+    git apply --include='ggml/src/ggml-metal/*' -p1 "$ROOT/patches/image/0057-image-metal-timestep-embedding-rdna.patch"
     echo "applied ggml-metal hunks of 0001 + 0003 + core fallback 0004 + ext wave64 0008 to stable-diffusion.cpp"
 
     # This ggml is on a different commit, so an ambiguous hunk can land on the wrong
