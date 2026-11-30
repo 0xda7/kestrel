@@ -3,7 +3,7 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.91.0] - 2026-11-30
 
 Architectural modernization, RDNA Metal correctness, security hardening, and
 Merlin agentic runtime upgrades across the engine, macOS app, and headless CLI.
