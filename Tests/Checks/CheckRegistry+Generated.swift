@@ -102,6 +102,7 @@ enum CheckRegistry {
         ("MerlinChecks4", MerlinChecks4.__checkSet),
         ("ToolGrammarRetryTests", ToolGrammarRetryTests.__checkSet),
         ("LocalTLSProxyTests", LocalTLSProxyTests.__checkSet),
+        ("ChatAndContextModernizationTests", ChatAndContextModernizationTests.__checkSet),
     ]
 }
 

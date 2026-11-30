@@ -767,3 +767,78 @@ enum ToolTurnEnvelope {
         return nil
     }
 }
+
+extension ChatToolsService {
+    static let datetimeToolName = "get_datetime"
+
+    static let builtinDatetimeTool = BuiltinToolInfo(
+        displayName: "Date & Time",
+        name: datetimeToolName,
+        writesData: false,
+        definition: [
+            "type": "function",
+            "function": [
+                "name": datetimeToolName,
+                "description": "Return the current date, local time, day of week, UTC offset, and ISO-8601 timestamp for the system timezone or a requested IANA timezone.",
+                "parameters": [
+                    "type": "object",
+                    "properties": [
+                        "timezone": [
+                            "type": "string",
+                            "description": "Optional IANA timezone identifier (for example 'UTC' or 'America/Los_Angeles'). Defaults to the local system timezone.",
+                        ],
+                    ],
+                    "required": [],
+                    "additionalProperties": false,
+                ],
+            ],
+        ]
+    )
+
+    nonisolated static func executeDatetime(arguments: [String: Any], now: Date = Date()) -> ToolExecutionResult {
+        let resolvedIdentifier: String
+        let tz: TimeZone
+        if let raw = arguments["timezone"] as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                tz = .current
+                resolvedIdentifier = tz.identifier
+            } else if let resolved = TimeZone(identifier: trimmed) {
+                tz = resolved
+                resolvedIdentifier = trimmed.uppercased() == "UTC" ? "UTC" : resolved.identifier
+            } else {
+                return ToolExecutionResult(content: "Unknown IANA timezone identifier: \(trimmed)", isError: true)
+            }
+        } else {
+            tz = .current
+            resolvedIdentifier = tz.identifier
+        }
+
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.timeZone = tz
+        isoFormatter.formatOptions = [.withInternetDateTime]
+
+        let localFormatter = DateFormatter()
+        localFormatter.locale = Locale(identifier: "en_US_POSIX")
+        localFormatter.timeZone = tz
+        localFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+
+        let dayFormatter = DateFormatter()
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dayFormatter.timeZone = tz
+        dayFormatter.dateFormat = "EEEE"
+
+        let payload: [String: Any] = [
+            "iso8601": isoFormatter.string(from: now),
+            "localDateTime": localFormatter.string(from: now),
+            "timezone": resolvedIdentifier,
+            "utcOffsetSeconds": tz.secondsFromGMT(for: now),
+            "dayOfWeek": dayFormatter.string(from: now),
+            "unixTimestamp": Int(now.timeIntervalSince1970),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]) else {
+            return ToolExecutionResult(content: "Failed to encode datetime payload.", isError: true)
+        }
+        return ToolExecutionResult(content: String(decoding: data, as: UTF8.self), isError: false)
+    }
+}
