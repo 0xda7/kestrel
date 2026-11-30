@@ -4,6 +4,16 @@
 
 import Foundation
 
+/// Operator autonomy policy enforced by `MerlinToolRegistry.execute`:
+/// - `l0AskMutating`: prompts `approvalHandler` before executing mutating tools (`fs_write`, `shell_run`, external mutating tools).
+/// - `l1WorkspaceAuto`: auto-runs sandboxed workspace tools (default).
+/// - `l2FullAuto`: permits unrestricted automatic execution within configured caps.
+public enum MerlinAutonomyLevel: String, Sendable, CaseIterable {
+    case l0AskMutating
+    case l1WorkspaceAuto
+    case l2FullAuto
+}
+
 /// The ten-tool surface Merlin advertises to the model, plus the handlers
 /// that execute them.
 ///
@@ -81,35 +91,90 @@ public final class MerlinToolRegistry: @unchecked Sendable {
         "todo_write", "todo_read", "note_add", "task_done",
     ]
 
+    /// Default per-file write cap for `fs_write` (10 MiB).
+    public static let defaultMaxWriteBytes = 10 * 1024 * 1024
+
     public let workspace: MerlinWorkspace
     public let ledger: MerlinLedger
+    public let maxWriteBytes: Int
+    public var autonomyLevel: MerlinAutonomyLevel = .l1WorkspaceAuto
+    public var approvalHandler: (@Sendable (_ tool: String, _ argumentsJSON: String) async -> Bool)?
     private var tools: [String: Tool]
+    private var externalNames: [String] = []
+    private var mutatingToolNames: Set<String> = ["fs_write", "shell_run"]
 
     /// Builds the registry with all ten tools bound to `workspace` and
     /// `ledger`.
-    public init(workspace: MerlinWorkspace, ledger: MerlinLedger) {
+    public init(workspace: MerlinWorkspace,
+                ledger: MerlinLedger,
+                maxWriteBytes: Int = MerlinToolRegistry.defaultMaxWriteBytes) {
         self.workspace = workspace
         self.ledger = ledger
+        self.maxWriteBytes = max(1, maxWriteBytes)
         self.tools = [:]
-        for tool in Self.makeTools(workspace: workspace, ledger: ledger) {
+        for tool in Self.makeTools(workspace: workspace, ledger: ledger, maxWriteBytes: self.maxWriteBytes) {
             self.tools[tool.name] = tool
         }
     }
 
-    /// All tools in the canonical order (the order of `reservedNames`).
+    /// Registers an external or MCP-bridged tool on this registry instance
+    /// while leaving the canonical `reservedNames` contract array unchanged.
+    public func registerExternalTool(_ tool: Tool, isMutating: Bool = true) {
+        tools[tool.name] = tool
+        if !Self.reservedNames.contains(tool.name), !externalNames.contains(tool.name) {
+            externalNames.append(tool.name)
+        }
+        if isMutating {
+            mutatingToolNames.insert(tool.name)
+        } else {
+            mutatingToolNames.remove(tool.name)
+        }
+    }
+
+    /// Bridges `KestrelMCPService` / native `BuiltinToolInfo` descriptors into
+    /// Merlin tools using the caller-provided executor.
+    func registerChatTools(
+        _ infos: [BuiltinToolInfo],
+        executor: @escaping @Sendable (_ tool: BuiltinToolInfo, _ arguments: [String: Any]) async throws -> String
+    ) {
+        for info in infos {
+            guard !Self.reservedNames.contains(info.name),
+                  let schema = (info.openAIDefinition?["function"] as? [String: Any])?["parameters"] as? [String: Any]
+            else { continue }
+            let desc = ((info.openAIDefinition?["function"] as? [String: Any])?["description"] as? String)
+                ?? info.displayName
+            let tool = Tool(name: info.name, schema: schema, description: desc) { argsJSON, _ in
+                let args = try Self.decodeArguments(argsJSON)
+                return try await executor(info, args)
+            }
+            registerExternalTool(tool, isMutating: info.writesData)
+        }
+    }
+
+    /// All tools in canonical contract order followed by any registered external tools.
     public var orderedTools: [Tool] {
-        Self.reservedNames.compactMap { tools[$0] }
+        (Self.reservedNames + externalNames).compactMap { tools[$0] }
     }
 
     public func tool(named name: String) -> Tool? {
         tools[name]
     }
 
-    /// Executes one tool call: decode arguments, run the handler under the
-    /// tool's retry policy (M7), and return the model-facing text. The
-    /// caller (kernel loop) owns ledger writes for results.
+    /// Executes one tool call: decode arguments, enforce L0 autonomy approval
+    /// for mutating tools when active, run the handler under the tool's retry
+    /// policy (M7), and return the model-facing text. The caller (kernel loop)
+    /// owns ledger writes for results.
     public func execute(name: String, argumentsJSON: String, turn: Int) async throws -> String {
         guard let tool = tools[name] else { throw UnknownToolError(name: name) }
+        if autonomyLevel == .l0AskMutating, mutatingToolNames.contains(name) {
+            let approved = await approvalHandler?(name, argumentsJSON) ?? false
+            guard approved else {
+                throw MerlinRetry.ToolError(
+                    classification: .permanent,
+                    message: "operator denied mutating tool '\(name)' under L0 autonomy"
+                )
+            }
+        }
         return try await MerlinRetry.runAsync(tool: name) {
             try await tool.handler(argumentsJSON, turn)
         }
@@ -257,10 +322,10 @@ public final class MerlinToolRegistry: @unchecked Sendable {
     }
 
     /// Builds all ten tools.
-    private static func makeTools(workspace: MerlinWorkspace, ledger: MerlinLedger) -> [Tool] {
+    private static func makeTools(workspace: MerlinWorkspace, ledger: MerlinLedger, maxWriteBytes: Int) -> [Tool] {
         [
             fileRead(workspace: workspace),
-            fileWrite(workspace: workspace, ledger: ledger),
+            fileWrite(workspace: workspace, ledger: ledger, maxWriteBytes: maxWriteBytes),
             fileList(workspace: workspace),
             fileGrep(workspace: workspace),
             shellRun(workspace: workspace),
@@ -298,12 +363,19 @@ public final class MerlinToolRegistry: @unchecked Sendable {
         }
     }
 
-    private static func fileWrite(workspace: MerlinWorkspace, ledger: MerlinLedger) -> Tool {
+    private static func fileWrite(workspace: MerlinWorkspace, ledger: MerlinLedger, maxWriteBytes: Int) -> Tool {
         Tool(name: "fs_write", schema: schema(for: "fs_write"),
              description: "Create or replace a text file in the workspace; intermediate folders are created for you.") { argsJSON, turn in
             let args = try decodeArguments(argsJSON)
             let path = try requireString(args, "path")
             let content = try requireString(args, "content")
+            let byteCount = content.utf8.count
+            guard byteCount <= maxWriteBytes else {
+                throw MerlinRetry.ToolError(
+                    classification: .toolArg,
+                    message: "fs_write content is \(byteCount) bytes; the cap is \(maxWriteBytes)"
+                )
+            }
             let url = try workspace.resolveForWriting(path)
             try rejectLedgerAccess(url, workspace: workspace, path: path)
             try content.write(to: url, atomically: true, encoding: .utf8)

@@ -65,7 +65,8 @@ struct HardwareInfo {
             guard size > 0 else { return "" }
             var buf = [CChar](repeating: 0, count: size)
             sysctlbyname(name, &buf, &size, nil, 0)
-            return String(cString: buf)
+            let end = buf.firstIndex(of: 0) ?? buf.count
+            return String(decoding: buf[..<end].map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
         func sysctlInt(_ name: String) -> Int64 {
             var value: Int64 = 0

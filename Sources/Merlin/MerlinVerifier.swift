@@ -69,11 +69,21 @@ public struct MerlinVerifier: MerlinCompletionVerifier, Sendable {
         /// claim carries no new evidence; a second identical verify call
         /// would burn budget to say the same thing). See the kernel hook.
         public var skipModelWhenLedgerUnchanged: Bool
+        /// When true, every claimed artifact file must exist AND contain at
+        /// least 1 byte (rejects zero-byte placeholder files).
+        public var requireNonEmptyArtifacts: Bool
+        /// Optional mechanical shell command (e.g., build/test gate) run in
+        /// the sandbox workspace before accepting `task_done`.
+        public var verificationCommand: String?
 
         public init(modelCheckEnabled: Bool = true,
-                    skipModelWhenLedgerUnchanged: Bool = true) {
+                    skipModelWhenLedgerUnchanged: Bool = true,
+                    requireNonEmptyArtifacts: Bool = false,
+                    verificationCommand: String? = nil) {
             self.modelCheckEnabled = modelCheckEnabled
             self.skipModelWhenLedgerUnchanged = skipModelWhenLedgerUnchanged
+            self.requireNonEmptyArtifacts = requireNonEmptyArtifacts
+            self.verificationCommand = verificationCommand
         }
     }
 
@@ -100,7 +110,7 @@ public struct MerlinVerifier: MerlinCompletionVerifier, Sendable {
                       summary: String,
                       claimedArtifacts: [String] = [],
                       ledgerUnchangedSinceLastRejection: Bool = false) async -> Decision {
-        // Layer 1: mechanical artifact existence (always).
+        // Layer 1: mechanical artifact existence (and optional non-empty + command gate).
         let paths = claimedArtifacts.isEmpty
             ? CompletionClaim.parse(summary: summary).artifactPaths
             : claimedArtifacts
@@ -110,6 +120,37 @@ public struct MerlinVerifier: MerlinCompletionVerifier, Sendable {
                 return .rejectMechanically(instruction:
                     "your task_done names the artifact \(path), but that file does not exist in the workspace; " +
                     "write it first (fs_write) and then file task_done again")
+            }
+            if configuration.requireNonEmptyArtifacts {
+                let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+                let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                if (attrs?[.type] as? FileAttributeType) == .typeRegular, size <= 0 {
+                    return .rejectMechanically(instruction:
+                        "your task_done names the artifact \(path), but that file is empty (0 bytes); " +
+                        "write substantive content first and then file task_done again")
+                }
+            }
+        }
+        if let command = configuration.verificationCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !command.isEmpty {
+            do {
+                let outcome = try await MerlinShell.run(
+                    command: command,
+                    workspaceRoot: workspace.rootPath,
+                    ledgerFileName: MerlinLedger.fileName
+                )
+                guard !outcome.timedOut, outcome.exitCode == 0 else {
+                    let tail = [outcome.stderr, outcome.stdout]
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .first { !$0.isEmpty } ?? (outcome.timedOut ? "timed out" : "exit \(outcome.exitCode ?? -1)")
+                    return .rejectMechanically(instruction:
+                        "mechanical verification command '\(command)' failed (\(String(tail.prefix(160)))); " +
+                        "fix the underlying failure and file task_done again")
+                }
+            } catch {
+                return .rejectMechanically(instruction:
+                    "mechanical verification command '\(command)' was rejected (\(error)); " +
+                    "ensure verification stays inside the sandbox and file task_done again")
             }
         }
 
@@ -349,14 +390,16 @@ public struct LlamaVerifierClient: MerlinVerifier.Client {
     }
 
     public let serverURL: URL
+    public let apiKey: String?
     /// Small verifier budget: the answer is YES/NO plus one gap sentence.
     public let maxTokens: Int
     public let temperature: Double
 
     /// - Parameter serverURL: llama-server base (e.g.
     ///   `http://127.0.0.1:8151`); POSTs to `<base>/v1/chat/completions`.
-    public init(serverURL: URL, maxTokens: Int = 256, temperature: Double = 0) {
+    public init(serverURL: URL, apiKey: String? = nil, maxTokens: Int = 256, temperature: Double = 0) {
         self.serverURL = serverURL
+        self.apiKey = apiKey
         self.maxTokens = maxTokens
         self.temperature = temperature
     }
@@ -376,6 +419,9 @@ public struct LlamaVerifierClient: MerlinVerifier.Client {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
         request.timeoutInterval = 120
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let (data, response) = try await URLSession.shared.data(for: request)

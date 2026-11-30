@@ -561,6 +561,45 @@ final class MerlinChecks4: CheckCase {
         }
     }
 
+    func testRouteMerlinActorTranslatesOpenAIAndAnthropicToolCalls() async throws {
+        let openAIRoute = InferenceRoute(
+            name: "OpenAI Test",
+            dialect: .openAI,
+            baseURL: "https://example.invalid/v1",
+            modelID: "gpt-test"
+        )
+        let openAIResponse = #"{"choices":[{"message":{"content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"fs_write","arguments":"{\"path\":\"o.txt\",\"content\":\"hi\"}"}}]},"finish_reason":"tool_calls"}]}"#
+        let openAIActor = try RouteMerlinActor(
+            route: openAIRoute,
+            apiKey: "sk-openai-test",
+            maxTokens: 2048,
+            mockResponses: [LlamaServerActor.MockResponse(status: 200, body: openAIResponse)]
+        )
+        let openAICalls = try await openAIActor.toolCalls(prompt: "p", turn: 1)
+        XCTAssertEqual(openAICalls.map(\.name), ["fs_write"])
+        XCTAssertEqual(MerlinMockURLProtocol.recordedHeaders().first?["Authorization"], "Bearer sk-openai-test")
+
+        let anthropicRoute = InferenceRoute(
+            name: "Anthropic Test",
+            dialect: .anthropic,
+            baseURL: "https://api.anthropic.com",
+            modelID: "claude-test"
+        )
+        let anthropicResponse = #"{"content":[{"type":"text","text":"Writing file."},{"type":"tool_use","id":"toolu_1","name":"fs_write","input":{"path":"a.txt","content":"ok"}}],"stop_reason":"tool_use"}"#
+        let anthropicActor = try RouteMerlinActor(
+            route: anthropicRoute,
+            apiKey: "sk-ant-test",
+            maxTokens: 2048,
+            mockResponses: [LlamaServerActor.MockResponse(status: 200, body: anthropicResponse)]
+        )
+        let anthropicCalls = try await anthropicActor.toolCalls(prompt: "p", turn: 1)
+        XCTAssertEqual(anthropicCalls.map(\.name), ["fs_write"])
+        XCTAssertTrue(anthropicCalls.first?.argumentsJSON.contains("a.txt") == true)
+        let antHeaders = MerlinMockURLProtocol.recordedHeaders().first
+        XCTAssertEqual(antHeaders?["x-api-key"], "sk-ant-test")
+        XCTAssertEqual(antHeaders?["anthropic-version"], "2023-06-01")
+    }
+
     // MARK: - Registration
 
     @MainActor static let __checkSet = CheckSet(
@@ -580,6 +619,7 @@ final class MerlinChecks4: CheckCase {
             .init(name: "testProgressLineNeutralizesFenceBreaks") { try $0.testProgressLineNeutralizesFenceBreaks() },
             .init(name: "testCancelTakesOverAWedgedRunWithDidNotReturnOutcome") { try await $0.testCancelTakesOverAWedgedRunWithDidNotReturnOutcome() },
             .init(name: "testFSWriteRefusesCaseFoldedLedgerName") { try await $0.testFSWriteRefusesCaseFoldedLedgerName() },
+            .init(name: "testRouteMerlinActorTranslatesOpenAIAndAnthropicToolCalls") { try await $0.testRouteMerlinActorTranslatesOpenAIAndAnthropicToolCalls() },
         ])
 }
 

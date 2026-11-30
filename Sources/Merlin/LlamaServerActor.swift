@@ -105,6 +105,7 @@ public struct LlamaServerActor: MerlinActor, MerlinActorWithFeedback {
     public let serverURL: URL
     public let modelPath: String
     public let profile: MerlinModelProfile
+    public let apiKey: String?
     /// The requested completion budget, as passed to init.
     public let requestedMaxTokens: Int
     public let temperature: Double
@@ -112,6 +113,12 @@ public struct LlamaServerActor: MerlinActor, MerlinActorWithFeedback {
     public let contextTokens: Int
     /// Check-only response queue; nil on live runs.
     public let scriptedResponses: [MockResponse]?
+
+    /// Reads the locally stored engine API key file without triggering any
+    /// macOS Keychain GUI prompt (used by CLI tools like `merlin`).
+    public static func defaultLocalAPIKey() -> String? {
+        LocalSecretStore.value("engine-api-key")
+    }
 
     /// The effective completion budget sent to the server:
     /// `max(profile floor + headroom, requested)`. Construction with a
@@ -129,10 +136,12 @@ public struct LlamaServerActor: MerlinActor, MerlinActorWithFeedback {
     ///     actor posts to `<base>/v1/chat/completions`.
     ///   - modelPath: GGUF path or name; drives family detection upstream.
     ///   - profile: the M8 profile (from `MerlinProfileStore`).
+    ///   - apiKey: optional Bearer credential when the server requires auth.
     ///   - maxTokens: requested completion budget; must cover the think
     ///     floor or init throws.
     ///   - scriptedResponses: check-only request→response queue.
     public init(serverURL: URL, modelPath: String, profile: MerlinModelProfile,
+                apiKey: String? = nil,
                 maxTokens: Int = 2048, temperature: Double = 0,
                 contextTokens: Int = 8192, scriptedResponses: [MockResponse]? = nil) throws {
         guard let host = serverURL.host, !host.isEmpty,
@@ -150,11 +159,12 @@ public struct LlamaServerActor: MerlinActor, MerlinActorWithFeedback {
         self.serverURL = serverURL
         self.modelPath = modelPath
         self.profile = profile
+        self.apiKey = apiKey
         self.requestedMaxTokens = maxTokens
         self.temperature = temperature
         self.contextTokens = contextTokens
         self.scriptedResponses = scriptedResponses
-        self.session = MerlinActorSession(scriptedResponses: scriptedResponses)
+        self.session = MerlinActorSession(apiKey: apiKey, scriptedResponses: scriptedResponses)
     }
 
     // MARK: - Transcript (state lives on the session; the struct stays a
@@ -519,6 +529,7 @@ public enum MerlinRescueCalls {
 final class MerlinActorSession: @unchecked Sendable {
     private let lock = NSLock()
     private var messages: [[String: Any]] = []
+    private let apiKey: String?
     private let scripted: Bool
 
     /// Live transport: generous timeouts, CPU llama-server pace.
@@ -537,7 +548,8 @@ final class MerlinActorSession: @unchecked Sendable {
         return URLSession(configuration: configuration)
     }()
 
-    init(scriptedResponses: [LlamaServerActor.MockResponse]?) {
+    init(apiKey: String? = nil, scriptedResponses: [LlamaServerActor.MockResponse]?) {
+        self.apiKey = apiKey
         self.scripted = scriptedResponses != nil
         if let responses = scriptedResponses {
             MerlinMockURLProtocol.reset(with: responses)
@@ -584,10 +596,20 @@ final class MerlinActorSession: @unchecked Sendable {
     /// top-level response object. Scripted sessions route through the mock
     /// protocol (which serves the FIFO queue); live sessions hit `url`
     /// directly.
-    func transmit(_ payload: [String: Any], to url: URL, rung: String) async throws -> [String: Any] {
+    func transmit(_ payload: [String: Any], to url: URL, rung: String,
+                  extraHeaders: [(String, String)] = []) async throws -> [String: Any] {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if extraHeaders.isEmpty {
+            if let apiKey, !apiKey.isEmpty {
+                request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            }
+        } else {
+            for (header, value) in extraHeaders {
+                request.setValue(value, forHTTPHeaderField: header)
+            }
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let session = scripted ? Self.mockSession : Self.urlSession
         let (data, response) = try await session.data(for: request)
@@ -613,11 +635,13 @@ final class MerlinMockURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var queue: [LlamaServerActor.MockResponse] = []
     nonisolated(unsafe) private static var observedRequests: [[String: Any]] = []
+    nonisolated(unsafe) private static var observedHeaders: [[String: String]] = []
 
     static func reset(with responses: [LlamaServerActor.MockResponse]) {
         lock.lock()
         queue = responses
         observedRequests = []
+        observedHeaders = []
         lock.unlock()
     }
 
@@ -625,6 +649,12 @@ final class MerlinMockURLProtocol: URLProtocol, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return observedRequests
+    }
+
+    static func recordedHeaders() -> [[String: String]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return observedHeaders
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -656,6 +686,7 @@ final class MerlinMockURLProtocol: URLProtocol, @unchecked Sendable {
            let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
             Self.observedRequests.append(object)
         }
+        Self.observedHeaders.append(request.allHTTPHeaderFields ?? [:])
         Self.lock.unlock()
         let http = HTTPURLResponse(url: request.url ?? URL(string: "http://mock.invalid")!,
                                    statusCode: response.status, httpVersion: "HTTP/1.1",

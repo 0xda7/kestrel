@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Foundation
-import JavaScriptCore
 
 /// Kernel-side execution machinery for the two compute tools (slice 3):
 /// `shell_run` (`MerlinShell`) and `js_eval` (`MerlinJS`).
@@ -459,7 +458,7 @@ public enum MerlinShell {
 /// seam), with stdin at /dev/null and stdout/stderr on pipes, so the
 /// caller's timeout ladder can `kill(-pgid)` the whole tree.
 public enum MerlinProcessGroup {
-    public struct SpawnedChild {
+    public struct SpawnedChild: Sendable {
         public let pid: pid_t
         /// The child's process group (== pid by POSIX_SPAWN_SETPGROUP+0).
         public let groupID: pid_t
@@ -563,30 +562,18 @@ public enum MerlinProcessGroup {
     }
 }
 
-/// The `js_eval` machinery: one fresh, host-free JavaScriptCore context per
-/// evaluation, guarded by a watchdog (MISSION MERLIN security wave 2).
+/// The `js_eval` machinery: one fresh, host-free JavaScriptCore subprocess
+/// per evaluation, guarded by an OS process-group `SIGKILL` watchdog.
 ///
-/// Security posture:
-/// - The context exports NOTHING: no `fetch`, no `XMLHttpRequest`, no
-///   `require`, no `process`, no file or host bindings of any kind. A
-///   script can compute, but it cannot reach anything.
-/// - The context is created per call and dropped after, so no state leaks
-///   between evaluations.
+/// Security & lifecycle posture:
+/// - Runs inside a fresh `/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc`
+///   child in its own process group (`MerlinProcessGroup`), with stripped
+///   environment and all `jsc` shell globals (`read`, `readFile`, `load`,
+///   `run`, `os`, `print`, `DollarVM`, ...) scrubbed before evaluation so a
+///   script can only compute on pure ECAMScript values.
 /// - Scripts are capped at 100,000 bytes before evaluation.
-///
-/// WATCHDOG (honest semantics): JavaScriptCore cannot preempt a running
-/// script and exposes no interrupt callback on this Darwin surface, so the
-/// evaluation runs on a dedicated worker thread and the watchdog returns a
-/// tool-level timeout error once the wall clock expires. THE WORKER THREAD
-/// ITSELF IS NOT PREEMPTIBLE: a non-terminating script (`while (true) {}`)
-/// leaks that one thread until the process exits. The leak is bounded — at
-/// most one leaked thread per timed-out js_eval call, never re-entered,
-/// no context retained — and the RUN and the APP recover: the tool call
-/// fails promptly, the kernel ledgers the error, the loop continues, and
-/// the app never hangs. The child-process alternative (a JSCLI helper
-/// target) was rejected this wave because Package.swift is lead-owned; the
-/// subprocess route remains the documented follow-up that would remove the
-/// residual thread leak entirely.
+/// - When the wall-clock budget expires, `kill(-pgid, SIGKILL)` terminates
+///   the child process group immediately with zero leaked worker threads.
 public enum MerlinJS {
     /// Hard cap on script size, in UTF-8 bytes.
     public static let maxScriptBytes = 100_000
@@ -594,26 +581,26 @@ public enum MerlinJS {
     public static let outputCharacterCap = 4000
     /// Wall-clock budget for one evaluation (the killable boundary).
     public static let evaluationTimeout: TimeInterval = 10
+    private static let jscExecutable = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
+    private static let resultMarker = "__MERLIN_JS_RESULT__:"
 
     /// The honest `js_eval` description (registry + catalog source this).
     public static func modelFacingDescription() -> String {
-        return "Evaluate JavaScript in the host-free JS sandbox (10 s wall clock; a script exceeding it is abandoned and reported as a timeout)."
+        "Evaluate JavaScript in the host-free JS subprocess sandbox (10 s wall clock; scripts exceeding it are terminated immediately with SIGKILL)."
     }
 
-    /// Evaluates `code` in a fresh context, off the cooperative pool.
-    /// Returns the model-facing text; throws a tool-arg error for oversized
-    /// scripts and JS exceptions, and the watchdog timeout error when the
-    /// evaluation exceeds the wall clock.
-    public static func evaluate(code: String) async throws -> String {
+    /// Evaluates `code` in a fresh isolated `jsc` subprocess, off the
+    /// cooperative pool.
+    public static func evaluate(code: String, timeout: TimeInterval = evaluationTimeout) async throws -> String {
         try await MerlinProcessQueue.yieldThrowing(work: {
-            try Self.evaluateBlocking(code: code)
+            try Self.evaluateBlocking(code: code, timeout: timeout)
         })
     }
 
-    /// Blocking core: fresh context on a dedicated worker thread, watchdog
-    /// on the wall clock. On expiry the WAITER throws; the wedged worker
-    /// thread is abandoned, never joined (see the honest limitation above).
-    static func evaluateBlocking(code: String) throws -> String {
+    /// Blocking core: writes a host-scrubbing bootstrap script, spawns `jsc`
+    /// in its own process group, drains pipes concurrently, and sends `SIGKILL`
+    /// to `-pgid` on timeout so timed-out loops never leak threads.
+    static func evaluateBlocking(code: String, timeout: TimeInterval = evaluationTimeout) throws -> String {
         guard let bytes = code.data(using: .utf8)?.count else {
             throw MerlinRetry.ToolError(classification: .toolArg,
                                         message: "js_eval code is not encodable as UTF-8")
@@ -623,70 +610,124 @@ public enum MerlinJS {
                                         message: "js_eval script is \(bytes) bytes; the cap is \(maxScriptBytes). Split the work into smaller evaluations.")
         }
 
-        // Sealed result slot: JSContext is not thread-safe to poke from
-        // outside and there is no interrupt API, so the watchdog never
-        // touches the context — it only stops WAITING.
-        final class ResultBox: @unchecked Sendable {
-            enum Value { case pending, done(String), failed(Error) }
+        let encodedArray = try JSONSerialization.data(withJSONObject: [code])
+        let encodedLiteral = String(decoding: encodedArray, as: UTF8.self)
+        let bootstrap = """
+        (function () {
+          const __emit = print;
+          const __marker = \(String(decoding: try JSONSerialization.data(withJSONObject: [resultMarker]), as: UTF8.self))[0];
+          const __globalsToScrub = [
+            "print", "printErr", "debug", "describe", "describeArray", "quit",
+            "gc", "fullGC", "edenGC", "forceGCSlowPaths", "gcHeapSize",
+            "MemoryFootprint", "resetMemoryPeak", "addressOf", "version",
+            "run", "runString", "load", "loadString", "readFile", "read",
+            "checkSyntax", "sleepSeconds", "jinqu", "os", "DollarVM", "$vm",
+            "evalcx", "drainMicrotasks", "setTimeout", "clearTimeout"
+          ];
+          for (const __k of __globalsToScrub) {
+            try { delete globalThis[__k]; } catch (_) {}
+            try { globalThis[__k] = undefined; } catch (_) {}
+          }
+          const __source = (\(encodedLiteral))[0];
+          try {
+            const __val = (0, eval)(__source);
+            const __rendered = (typeof __val === "undefined")
+              ? "undefined"
+              : (__val === null ? "null" : String(__val));
+            __emit(__marker + JSON.stringify({ ok: true, value: __rendered }));
+          } catch (__err) {
+            __emit(__marker + JSON.stringify({ ok: false, error: String(__err) }));
+          }
+        })();
+        """
+
+        let tempDir = FileManager.default.temporaryDirectory
+        let scriptURL = tempDir.appendingPathComponent("merlin-js-\(UUID().uuidString).js")
+        try bootstrap.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: scriptURL.path)
+        defer { try? FileManager.default.removeItem(at: scriptURL) }
+
+        let clock = Date()
+        let child = try MerlinProcessGroup.spawn(
+            executable: jscExecutable,
+            arguments: [scriptURL.path],
+            environment: ["PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"],
+            workingDirectory: tempDir.path
+        )
+
+        final class OutputBox: @unchecked Sendable {
+            var stdout = Data()
+            var stderr = Data()
             private let lock = NSLock()
-            private var value: Value = .pending
-            func fulfill(_ v: Value) {
+            func store(stdout: Data? = nil, stderr: Data? = nil) {
                 lock.lock()
-                if case .pending = self.value { self.value = v }
+                if let stdout { self.stdout = stdout }
+                if let stderr { self.stderr = stderr }
                 lock.unlock()
             }
-            func snapshot() -> Value {
-                lock.lock()
-                defer { lock.unlock() }
-                return value
-            }
         }
-        let box = ResultBox()
-
-        let worker = Thread {
-            let context = JSContext()
-            let clock = Date()
-            let value = context?.evaluateScript(code)
-            let elapsedMS = Int(Date().timeIntervalSince(clock) * 1000)
-            if let exception = context?.exception, exception.isObject {
-                let message = exception.toString() ?? "unknown JS error"
-                box.fulfill(.failed(MerlinRetry.ToolError(
-                    classification: .toolArg,
-                    message: "js_eval error: \(message)")))
-                return
-            }
-            var rendered = "undefined"
-            if let value, !value.isUndefined {
-                rendered = value.toString() ?? "undefined"
-                if value.isNull { rendered = "null" }
-            }
-            if rendered.count > MerlinJS.outputCharacterCap {
-                rendered = String(rendered.prefix(MerlinJS.outputCharacterCap - 14)) + "… [truncated]"
-            }
-            box.fulfill(.done(rendered + "\n(js_eval completed in \(elapsedMS)ms)"))
+        let box = OutputBox()
+        let drainGroup = DispatchGroup()
+        let drainQueue = DispatchQueue(label: "northlatchlabs.kestrel.merlin.js-drain")
+        let stdoutHandle = FileHandle(fileDescriptor: child.stdoutReadFD, closeOnDealloc: true)
+        let stderrHandle = FileHandle(fileDescriptor: child.stderrReadFD, closeOnDealloc: true)
+        drainQueue.async(group: drainGroup) {
+            box.store(stdout: stdoutHandle.readDataToEndOfFile())
         }
-        worker.name = "northlatchlabs.kestrel.merlin.js-eval"
-        worker.stackSize = 4 << 20
-        worker.start()
+        drainQueue.async(group: drainGroup) {
+            box.store(stderr: stderrHandle.readDataToEndOfFile())
+        }
 
-        let deadline = Date().addingTimeInterval(evaluationTimeout)
-        while case .pending = box.snapshot() {
-            if Date() >= deadline {
+        final class ExitBox: @unchecked Sendable { var status: Int32 = -1 }
+        let exitBox = ExitBox()
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        let waitQueue = DispatchQueue(label: "northlatchlabs.kestrel.merlin.js-wait")
+        waitQueue.async {
+            exitBox.status = MerlinProcessGroup.waitpidBlocking(child.pid)
+            exitSemaphore.signal()
+        }
+
+        if exitSemaphore.wait(timeout: .now() + timeout) == .timedOut {
+            kill(-child.groupID, SIGKILL)
+            kill(child.pid, SIGKILL)
+            _ = exitSemaphore.wait(timeout: .now() + 2.0)
+            _ = drainGroup.wait(timeout: .now() + 1.0)
+            let secs = timeout >= 1 ? "\(Int(timeout.rounded()))s" : String(format: "%.1fs", timeout)
+            throw MerlinRetry.ToolError(
+                classification: .toolArg,
+                message: "js_eval timeout: the script exceeded \(secs) and was terminated; rewrite the script to terminate"
+            )
+        }
+        _ = drainGroup.wait(timeout: .now() + 2.0)
+
+        let elapsedMS = Int(Date().timeIntervalSince(clock) * 1000)
+        let stdoutText = String(decoding: box.stdout, as: UTF8.self)
+        let stderrText = String(decoding: box.stderr, as: UTF8.self)
+
+        for rawLine in stdoutText.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
+            let line = String(rawLine)
+            guard line.hasPrefix(resultMarker) else { continue }
+            let jsonText = String(line.dropFirst(resultMarker.count))
+            if let data = jsonText.data(using: .utf8),
+               let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                if (payload["ok"] as? Bool) == true {
+                    var rendered = (payload["value"] as? String) ?? "undefined"
+                    if rendered.count > MerlinJS.outputCharacterCap {
+                        rendered = String(rendered.prefix(MerlinJS.outputCharacterCap - 14)) + "… [truncated]"
+                    }
+                    return rendered + "\n(js_eval completed in \(elapsedMS)ms)"
+                }
+                let errMessage = (payload["error"] as? String) ?? "unknown JS error"
                 throw MerlinRetry.ToolError(classification: .toolArg,
-                    message: "js_eval timeout: the script exceeded \(Int(evaluationTimeout))s and was abandoned (non-terminating scripts cannot be preempted in-process); rewrite the script to terminate")
+                                            message: "js_eval error: \(errMessage)")
             }
-            Thread.sleep(forTimeInterval: 0.05)
         }
-        switch box.snapshot() {
-        case .done(let text):
-            return text
-        case .failed(let error):
-            throw error
-        case .pending:
-            // Unreachable: the loop exits only when the box is not pending.
-            throw MerlinRetry.ToolError(classification: .permanent,
-                                        message: "js_eval watchdog state error")
-        }
+
+        let exitCode = MerlinProcessGroup.exitCode(of: exitBox.status)
+        let detail = [stderrText, stdoutText]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? "jsc exited with status \(exitCode)"
+        throw MerlinRetry.ToolError(classification: .toolArg, message: "js_eval error: \(detail)")
     }
 }
 

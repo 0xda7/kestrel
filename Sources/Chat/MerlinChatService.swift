@@ -195,6 +195,7 @@ final class MerlinChatService: ObservableObject {
     @Published private(set) var isRunning = false
 
     private var cancellable: MerlinCancellableActor?
+    private var onCancelWakeup: (() -> Void)?
 
     /// The polling loop's hard wall guard (N3 close-out). Far above any
     /// legal run: 12 turns × (4 calls × 30 s shell cap + model budget) sits
@@ -226,30 +227,33 @@ final class MerlinChatService: ObservableObject {
     }
 
     /// Builds the runtime: MerlinWorkspace + MerlinLedger + MerlinTaskSpine +
-    /// MerlinKernel, LlamaServerActor on ProfileStore.profile(for: modelPath),
-    /// MerlinResultGuardian + MerlinVerifier with the model check ON (app
-    /// runs, unlike eval baselines), all wrapped in the cancelling actor.
+    /// MerlinKernel, using either `LlamaServerActor` (with localhost Bearer
+    /// auth when active) or `RouteMerlinActor` when a remote `InferenceRoute` is
+    /// active, plus `MerlinResultGuardian` and `MerlinVerifier`.
     ///
-    /// `actorOverride` and `verifierOverride` exist ONLY for checks: they
-    /// substitute scripted doubles so no check ever opens a socket (the live
-    /// verifier POSTs to the engine endpoint). Production passes nil for both.
+    /// `actorOverride` and `verifierOverride` exist ONLY for checks.
     nonisolated static func buildRuntime(goal: String,
                                          serverPort: Int,
                                          modelPath: String,
                                          maxTurns: Int = 12,
                                          workspaceRoot: URL? = nil,
                                          profileStore: MerlinProfileStore = MerlinProfileStore(),
+                                         route: InferenceRoute? = nil,
                                          actorOverride: (any MerlinActor)? = nil,
                                          verifierOverride: (any MerlinCompletionVerifier)? = nil) throws -> Runtime {
         let trimmedGoal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedGoal.isEmpty else {
             throw ServiceError(errorDescription: "the task description is empty")
         }
-        guard !modelPath.isEmpty else {
+        let activeRemote = route?.isConfigured == true ? route : nil
+        let effectiveModel = activeRemote?.modelID ?? modelPath
+        guard !effectiveModel.isEmpty else {
             throw ServiceError(errorDescription: "choose a model before running a Merlin task")
         }
-        guard serverPort > 0 else {
-            throw ServiceError(errorDescription: "the engine port is not configured")
+        if activeRemote == nil {
+            guard serverPort > 0 else {
+                throw ServiceError(errorDescription: "the engine port is not configured")
+            }
         }
 
         let taskID = UUID().uuidString
@@ -258,16 +262,34 @@ final class MerlinChatService: ObservableObject {
         let workspace = try MerlinWorkspace(root: root, taskID: taskID)
         let ledger = try MerlinLedger(url: workspace.rootURL
             .appendingPathComponent(MerlinLedger.fileName))
-        let profile = profileStore.profile(for: modelPath)
-        let serverURL = URL(string: "http://127.0.0.1:\(serverPort)")!
-        // The think-budget gate is LOUD by design (M8, binding rule 3): a
-        // budget below floor + headroom refuses here, before any model call,
-        // instead of starving a thinking model into inaction.
-        let base = try actorOverride ?? LlamaServerActor(
-            serverURL: serverURL,
-            modelPath: modelPath,
-            profile: profile,
-            maxTokens: profile.minCompletionTokens + MerlinModelProfile.actionHeadroom)
+        let profile = profileStore.profile(for: effectiveModel)
+        let minTokens = max(2048, profile.minCompletionTokens + MerlinModelProfile.actionHeadroom)
+
+        let base: any MerlinActor
+        let verifierClient: any MerlinVerifier.Client
+        if let activeRemote {
+            let remoteKey = InferenceRoutes.apiKey(for: activeRemote)
+            let remoteActor = try RouteMerlinActor(
+                route: activeRemote,
+                apiKey: remoteKey.isEmpty ? nil : remoteKey,
+                profile: profile,
+                maxTokens: minTokens
+            )
+            base = actorOverride ?? remoteActor
+            verifierClient = remoteActor
+        } else {
+            let serverURL = URL(string: "http://127.0.0.1:\(serverPort)")!
+            let localKey = ServerSettings.activeAPIKey() ?? Keychain.apiKey()
+            base = try actorOverride ?? LlamaServerActor(
+                serverURL: serverURL,
+                modelPath: effectiveModel,
+                profile: profile,
+                apiKey: localKey,
+                maxTokens: minTokens
+            )
+            verifierClient = LlamaVerifierClient(serverURL: serverURL, apiKey: localKey)
+        }
+
         let spine = MerlinTaskSpine(goal: trimmedGoal, maxTurns: maxTurns)
         let kernel = MerlinKernel(workspace: workspace, ledger: ledger, spine: spine,
                                   configuration: MerlinKernel.Configuration(maxTurns: maxTurns))
@@ -280,7 +302,7 @@ final class MerlinChatService: ObservableObject {
         } else {
             kernel.completionVerifier = MerlinVerifier(
                 workspace: workspace,
-                client: LlamaVerifierClient(serverURL: serverURL),
+                client: verifierClient,
                 configuration: MerlinVerifier.Configuration())
         }
         let cancellable = MerlinCancellableActor(base)
@@ -300,12 +322,13 @@ final class MerlinChatService: ObservableObject {
     func run(goal: String,
              serverPort: Int,
              modelPath: String,
+             route: InferenceRoute? = nil,
              store: ChatStore,
              onEvent: ((MerlinRunEvent) -> Void)? = nil) async -> AppendedMessages? {
         let runtime: Runtime
         do {
             runtime = try Self.buildRuntime(goal: goal, serverPort: serverPort,
-                                            modelPath: modelPath)
+                                            modelPath: modelPath, route: route)
         } catch {
             let message = (error as? ServiceError)?.errorDescription
                 ?? error.localizedDescription
@@ -339,41 +362,47 @@ final class MerlinChatService: ObservableObject {
         let userMessage = ChatMessage(role: "user", content: "Merlin task: \(goal)")
         store.appendExternalMessage(userMessage)
 
-        // Kernel loop on a detached task; progress polling in THIS (main
-        // actor) context. The kernel has no progress seam
-        // (MerlinKernel.run returns only the final outcome), so the service
-        // polls the run's ledger — the kernel's own durable per-call trace —
-        // on the documented polling design, folding each new entry into a
-        // progress line as it lands. The loop's terminal outcome arrives
-        // through a lock-guarded box (Task has no completion probe).
+        // Kernel loop runs on a detached task, signaled by `kernel.configuration.onEvent`
+        // rather than timer-polling disk. A fallback 50ms check preserves prompt
+        // detection of direct actor-level cancel() and the wall-clock guard.
         let kernel = runtime.kernel
         let actor = runtime.actor
         let ledger = runtime.ledger
         let box = MerlinOutcomeBox()
+
+        let (wakeStream, wakeContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let priorOnEvent = kernel.configuration.onEvent
+        kernel.configuration.onEvent = { event in
+            priorOnEvent?(event)
+            wakeContinuation.yield(())
+        }
+        onCancelWakeup = { wakeContinuation.yield(()) }
+        defer { onCancelWakeup = nil }
+
         let loop = Task.detached(priority: .userInitiated) {
             let result = await kernel.run(actor: actor)
             box.store(result)
+            wakeContinuation.yield(())
+        }
+        let heartbeat = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                wakeContinuation.yield(())
+            }
+        }
+        defer {
+            heartbeat.cancel()
+            wakeContinuation.finish()
         }
         var reported = 0
         var progressLines: [String] = []
         var outcome = MerlinOutcome(status: .failed,
                                     summary: "the run ended without an outcome",
                                     turnsUsed: 0, maxTurns: kernel.configuration.maxTurns)
-        // SECURITY wave 2 (N3 close-out): the polling loop is bounded by a
-        // wall guard and cancellation can TAKE OVER a wedged run. Before
-        // this change, one js_eval call that never returned parked the
-        // detached kernel task forever: the loop below spun at 100 ms
-        // indefinitely, `isRunning` stayed true, and cancel() — which takes
-        // effect only at the next turn boundary, which never came — could
-        // not recover the tab. Now: a wall guard (default 600 s, above any
-        // legal 12-turn run) and a cancelled flag both break the wait with
-        // a synthesized "run did not return" outcome, the kernel task is
-        // cancelled so its awaits unwind at their next suspension point,
-        // and the transcript always gets its outcome card. The app NEVER
-        // hangs on a wedged tool call.
         let wallGuard: TimeInterval = MerlinChatService.runWallGuardSeconds
         let wallDeadline = Date().addingTimeInterval(wallGuard)
         var takeover = false
+        var wakeIterator = wakeStream.makeAsyncIterator()
         while true {
             let entries = ledger.allEntries
             if entries.count > reported {
@@ -406,7 +435,7 @@ final class MerlinChatService: ObservableObject {
                 onEvent?(.outcome(outcome))
                 break
             }
-            try? await Task.sleep(for: .milliseconds(100))
+            _ = await wakeIterator.next()
         }
 
         // A cancellation surfaces as the kernel's actor-failure path with the
@@ -454,6 +483,7 @@ final class MerlinChatService: ObservableObject {
     /// ALWAYS ends the wait in bounded time (≤ ~100 ms).
     func cancel() {
         cancellable?.cancel()
+        onCancelWakeup?()
     }
 
     // MARK: Pure text shaping (checks pin these)
@@ -621,14 +651,17 @@ struct MerlinChatContextModifier: ViewModifier {
         MerlinAgentEngine(rawValue: engineRaw) ?? .classic
     }
 
-    /// Merlin targets the local engine's OpenAI endpoint; a configured remote
-    /// route serves chat but not the kernel's server-shaped actor, so the
-    /// menu hides rather than promising a run it cannot make.
+    private var activeRoute: InferenceRoute? {
+        let r = InferenceRoutes.active()
+        return r?.isConfigured == true ? r : nil
+    }
+
+    private var backendReady: Bool {
+        activeRoute != nil || (server.state == .running && !modelPath.isEmpty)
+    }
+
     private var canRunMerlin: Bool {
-        engine == .merlin
-            && server.state == .running
-            && !modelPath.isEmpty
-            && !service.isRunning
+        engine == .merlin && backendReady && !service.isRunning
     }
 
     private var draftGoal: String? {
@@ -639,15 +672,15 @@ struct MerlinChatContextModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay(alignment: .topTrailing) {
+                if engine == .merlin {
+                    merlinControlPill
+                        .padding(.top, 12)
+                        .padding(.trailing, 16)
+                }
+            }
             .contextMenu {
-                if canRunMerlin {
-                    Button {
-                        runAsMerlinTask()
-                    } label: {
-                        Label(loc.t("Ejecutar como tarea Merlin", "Run as Merlin task"),
-                              systemImage: "wand.and.stars")
-                    }
-                    .disabled(draftGoal == nil)
+                if engine == .merlin {
                     if service.isRunning {
                         Button {
                             service.cancel()
@@ -657,23 +690,67 @@ struct MerlinChatContextModifier: ViewModifier {
                         }
                         .help(loc.t("La parada surte efecto en el límite del próximo turno.",
                                     "The stop takes effect at the next turn boundary."))
+                    } else if backendReady {
+                        Button {
+                            runAsMerlinTask()
+                        } label: {
+                            Label(loc.t("Ejecutar como tarea Merlin", "Run as Merlin task"),
+                                  systemImage: "wand.and.stars")
+                        }
+                        .disabled(draftGoal == nil)
                     }
                 }
             }
     }
 
+    private var merlinControlPill: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.appAccent)
+            Text("Merlin")
+                .font(.system(size: 11, weight: .semibold))
+            if service.isRunning {
+                ProgressView()
+                    .controlSize(.small)
+                Button {
+                    service.cancel()
+                } label: {
+                    Label(loc.t("Detener", "Stop"), systemImage: "stop.fill")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+            } else {
+                Button {
+                    runAsMerlinTask()
+                } label: {
+                    Text(loc.t("Ejecutar borrador", "Run Draft"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.borderless)
+                .disabled(!backendReady || draftGoal == nil)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .glassSurface(in: Capsule())
+        .help(loc.t(
+            "Ejecuta el borrador actual en el entorno aislado y verificado de Merlin.",
+            "Run the current composer draft in Merlin's sandboxed, verified agent loop."
+        ))
+    }
+
     private func runAsMerlinTask() {
         guard canRunMerlin, let goal = draftGoal else { return }
-        // The goal leaves the composer: clear the persisted draft so the next
-        // send does not re-send the same text through the legacy loop.
         if let id = chat.currentID {
             chat.updateDraft(conversationID: id, text: "", attachments: [], imageURIs: [])
         }
         let port = port
         let modelPath = modelPath
+        let route = activeRoute
         Task { @MainActor in
             await service.run(goal: goal, serverPort: port, modelPath: modelPath,
-                              store: chat)
+                              route: route, store: chat)
         }
     }
 }

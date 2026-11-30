@@ -287,7 +287,7 @@ public final class MerlinKernel: @unchecked Sendable {
     public let workspace: MerlinWorkspace
     public let ledger: MerlinLedger
     public let registry: MerlinToolRegistry
-    public let configuration: Configuration
+    public var configuration: Configuration
     /// The task spine; the host may rewrite `planSketch` between runs.
     public var spine: MerlinTaskSpine
     /// Guardian hook (M4). Default stays pass-through so a host that never
@@ -446,9 +446,6 @@ public final class MerlinKernel: @unchecked Sendable {
                 // rejects the completion claim, so the rejected task_done
                 // call is itself the failing fingerprint.
                 var outcomeClass = MerlinStopAuthority.ResultSignature.OutcomeClass.success
-                var isError = false
-                var guardianRejected = false
-                var verifierRejected = false
 
                 do {
                     let result = try await registry.execute(name: call.name,
@@ -470,7 +467,6 @@ public final class MerlinKernel: @unchecked Sendable {
                                               verifierRejected: false))
                     case .reject(let instruction):
                         outcomeClass = .guardianRejection
-                        guardianRejected = true
                         let summarized = "rejected by guardian: \(Self.summarize(result))"
                         try? ledger.append(turn: turn, kind: .result, key: call.name, text: summarized)
                         try? ledger.append(turn: turn, kind: .blocker, key: call.name, text: instruction)
@@ -523,7 +519,6 @@ public final class MerlinKernel: @unchecked Sendable {
                             try? ledger.append(turn: turn, kind: .blocker, key: "verifier", text: instruction)
                             ledgerCountAtLastRejection = ledger.allEntries.count
                             outcomeClass = .failure
-                            verifierRejected = true
                             emit(.callExecuted(call: call, summary: summarized + " — " + instruction))
                             emit(.blocker(text: instruction))
                             outcomes.append(.init(call: call, resultText: summarized + " — " + instruction,
@@ -541,7 +536,6 @@ public final class MerlinKernel: @unchecked Sendable {
                     // Tool errors do not end the run: the model sees the
                     // failure in the next digest and corrects course.
                     outcomeClass = .failure
-                    isError = true
                     let summarized = "error: \(Self.summarize(String(describing: error)))"
                     try? ledger.append(turn: turn, kind: .result, key: call.name, text: summarized)
                     emit(.callExecuted(call: call, summary: summarized))

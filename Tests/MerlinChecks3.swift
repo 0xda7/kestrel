@@ -1431,6 +1431,144 @@ final class MerlinChecks3: CheckCase {
         XCTAssertTrue(MerlinVerifier.containsVerificationSteeringPattern(claim))
     }
 
+    func testJSEvalInfiniteLoopPreemptedWithoutThreadLeak() async throws {
+        let started = Date()
+        do {
+            _ = try await MerlinJS.evaluate(code: "while(true){}", timeout: 0.4)
+            XCTFail("infinite loop must terminate via SIGKILL watchdog")
+        } catch {
+            XCTAssertTrue("\(error)".contains("js_eval timeout"), "\(error)")
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertLessThan(elapsed, 4.0, "subprocess jsc watchdog must SIGKILL rapidly instead of leaking")
+    }
+
+    func testFSWriteEnforcesMaxWriteBytesCap() async throws {
+        let workspace = try makeWorkspace()
+        let ledger = try makeLedger(workspace)
+        let registry = MerlinToolRegistry(workspace: workspace, ledger: ledger, maxWriteBytes: 64)
+        let tooBig = String(repeating: "a", count: 65)
+        let tooBigJSON = #"{"path": "big.txt", "content": "\#(tooBig)"}"#
+        do {
+            _ = try await registry.execute(name: "fs_write", argumentsJSON: tooBigJSON, turn: 1)
+            XCTFail("oversized fs_write must be refused")
+        } catch {
+            XCTAssertTrue("\(error)".contains("the cap is 64"), "\(error)")
+        }
+        let exact = String(repeating: "a", count: 64)
+        let exactJSON = #"{"path": "ok.txt", "content": "\#(exact)"}"#
+        let out = try await registry.execute(name: "fs_write", argumentsJSON: exactJSON, turn: 1)
+        XCTAssertTrue(out.contains("wrote ok.txt"), out)
+    }
+
+    func testAutonomyL0RequiresOperatorApprovalForMutatingTools() async throws {
+        let workspace = try makeWorkspace()
+        let ledger = try makeLedger(workspace)
+        let registry = MerlinToolRegistry(workspace: workspace, ledger: ledger)
+        try "hello".write(to: workspace.rootURL.appendingPathComponent("note.txt"),
+                           atomically: true, encoding: .utf8)
+
+        final class ApprovalState: @unchecked Sendable {
+            private let lock = NSLock()
+            var allowNext = false
+            var prompts: [String] = []
+            func next(tool: String) -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                prompts.append(tool)
+                return allowNext
+            }
+            func setAllow(_ v: Bool) {
+                lock.lock(); allowNext = v; lock.unlock()
+            }
+            func recordedPrompts() -> [String] {
+                lock.lock(); defer { lock.unlock() }
+                return prompts
+            }
+        }
+        let state = ApprovalState()
+        registry.autonomyLevel = .l0AskMutating
+        registry.approvalHandler = { tool, _ in state.next(tool: tool) }
+
+        // Read-only fs_read never asks for approval.
+        let readOut = try await registry.execute(name: "fs_read", argumentsJSON: #"{"path": "note.txt"}"#, turn: 1)
+        XCTAssertEqual(readOut, "hello")
+        XCTAssertEqual(state.recordedPrompts(), [])
+
+        // Mutating fs_write asks and is denied when false.
+        do {
+            _ = try await registry.execute(name: "fs_write",
+                                           argumentsJSON: #"{"path": "out.txt", "content": "x"}"#,
+                                           turn: 1)
+            XCTFail("denied L0 write must throw")
+        } catch {
+            XCTAssertTrue("\(error)".contains("L0 autonomy"), "\(error)")
+        }
+        XCTAssertEqual(state.recordedPrompts(), ["fs_write"])
+
+        // When operator approves, write succeeds.
+        state.setAllow(true)
+        let writeOut = try await registry.execute(name: "fs_write",
+                                                  argumentsJSON: #"{"path": "out.txt", "content": "ok"}"#,
+                                                  turn: 1)
+        XCTAssertTrue(writeOut.contains("wrote out.txt"), writeOut)
+    }
+
+    func testVerifierMechanicalCommandGateAndNonEmptyArtifact() async throws {
+        let workspace = try makeWorkspace()
+        let target = workspace.rootURL.appendingPathComponent("report.md")
+        try "".write(to: target, atomically: true, encoding: .utf8)
+
+        let verifier = MerlinVerifier(
+            workspace: workspace,
+            client: nil,
+            configuration: MerlinVerifier.Configuration(
+                modelCheckEnabled: false,
+                skipModelWhenLedgerUnchanged: true,
+                requireNonEmptyArtifacts: true,
+                verificationCommand: "test -f ok.flag"
+            )
+        )
+        let emptyDecision = await verifier.check(goal: "g", ledgerDigest: "d",
+                                                 summary: "Done.\n- report.md",
+                                                 claimedArtifacts: ["report.md"])
+        guard case .rejectMechanically(let emptyMsg) = emptyDecision else {
+            return XCTFail("expected empty artifact rejection, got \(emptyDecision)")
+        }
+        XCTAssertTrue(emptyMsg.contains("empty (0 bytes)"), emptyMsg)
+
+        try "real report".write(to: target, atomically: true, encoding: .utf8)
+        let cmdFailDecision = await verifier.check(goal: "g", ledgerDigest: "d",
+                                                   summary: "Done.\n- report.md",
+                                                   claimedArtifacts: ["report.md"])
+        guard case .rejectMechanically(let cmdMsg) = cmdFailDecision else {
+            return XCTFail("expected verificationCommand rejection, got \(cmdFailDecision)")
+        }
+        XCTAssertTrue(cmdMsg.contains("verification command"), cmdMsg)
+
+        try "pass".write(to: workspace.rootURL.appendingPathComponent("ok.flag"),
+                         atomically: true, encoding: .utf8)
+        let passDecision = await verifier.check(goal: "g", ledgerDigest: "d",
+                                                summary: "Done.\n- report.md",
+                                                claimedArtifacts: ["report.md"])
+        XCTAssertEqual(passDecision, .accept)
+    }
+
+    func testLlamaServerActorSendsBearerAuthorizationHeaderWhenConfigured() async throws {
+        let body = #"{"choices":[{"message":{"content":"{\"name\":\"todo_read\",\"arguments\":{}}","tool_calls":[{"id":"c1","type":"function","function":{"name":"todo_read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#
+        let actor = try LlamaServerActor(
+            serverURL: URL(string: "http://127.0.0.1:8151")!,
+            modelPath: "/models/qwen.gguf",
+            profile: MerlinProfileStore().profile(for: "/models/qwen.gguf"),
+            apiKey: "secret-kestrel-test-token",
+            maxTokens: 2048,
+            scriptedResponses: [LlamaServerActor.MockResponse(status: 200, body: body)]
+        )
+        let calls = try await actor.toolCalls(prompt: "p", turn: 1)
+        XCTAssertEqual(calls.map(\.name), ["todo_read"])
+        let headers = MerlinMockURLProtocol.recordedHeaders()
+        XCTAssertEqual(headers.first?["Authorization"], "Bearer secret-kestrel-test-token")
+    }
+
     // MARK: - Registration
 
     @MainActor static let __checkSet = CheckSet(
@@ -1496,6 +1634,11 @@ final class MerlinChecks3: CheckCase {
             .init(name: "testKernelTreatsTransportClassActorFailureAsFatal") { try await $0.testKernelTreatsTransportClassActorFailureAsFatal() },
             .init(name: "testParseNativeToolsErrorCarriesExcerptAndFinishReason") { try await $0.testParseNativeToolsErrorCarriesExcerptAndFinishReason() },
             .init(name: "testLlamaServerActorFailureFeedbackAppendsCorrectionAsConversation") { try await $0.testLlamaServerActorFailureFeedbackAppendsCorrectionAsConversation() },
+            .init(name: "testJSEvalInfiniteLoopPreemptedWithoutThreadLeak") { try await $0.testJSEvalInfiniteLoopPreemptedWithoutThreadLeak() },
+            .init(name: "testFSWriteEnforcesMaxWriteBytesCap") { try await $0.testFSWriteEnforcesMaxWriteBytesCap() },
+            .init(name: "testAutonomyL0RequiresOperatorApprovalForMutatingTools") { try await $0.testAutonomyL0RequiresOperatorApprovalForMutatingTools() },
+            .init(name: "testVerifierMechanicalCommandGateAndNonEmptyArtifact") { try await $0.testVerifierMechanicalCommandGateAndNonEmptyArtifact() },
+            .init(name: "testLlamaServerActorSendsBearerAuthorizationHeaderWhenConfigured") { try await $0.testLlamaServerActorSendsBearerAuthorizationHeaderWhenConfigured() },
         ])
 }
 
