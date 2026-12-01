@@ -3,7 +3,7 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.91.1] - 2026-11-30
 
 Hotfix release resolving HTTP 400 Jinja template crashes on models without native
 `tool_calls` / `"tool"` role support (such as Gemma 3) after executing a tool call
