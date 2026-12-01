@@ -78,6 +78,10 @@ extension ChatStore {
         // for this generation (engine stop/resume/stall paths stand down).
         let sendRoute = InferenceRoutes.active()
         activeStreamRemote = sendRoute?.isConfigured == true
+        let remoteRoute = sendRoute?.isConfigured == true
+        let localSupportsToolRole = remoteRoute
+            ? true
+            : EngineToolTemplate.activeModelSupportsToolRole(ToolSupport.currentModelIdentity ?? "")
         let toolsEnabled = SettingsNumericCoercion.bool(SettingsKeys.agentToolsEnabled, default: false)
         let javaScriptEnabled = SettingsNumericCoercion.bool(SettingsKeys.jsSandboxEnabled, default: false)
         let memoryToolsEnabled = ChatMemoryService.isEnabled
@@ -99,9 +103,13 @@ extension ChatStore {
                                           messages: conversations[i].messages,
                                           from: conversations[i].summarizedCount ?? 0,
                                           archived: conversations[i].archived,
-                                          modalities: modalities)
+                                          modalities: modalities,
+                                          supportsToolRole: localSupportsToolRole)
         if let continuationInstruction {
             history.append(["role": "user", "content": continuationInstruction])
+            if !localSupportsToolRole {
+                history = Self.enforceStrictAlternation(history, ensureLeadingUser: true)
+            }
         }
 
         // Reasoning off can come from the toggle or a typed /no_think; a typed
@@ -295,8 +303,31 @@ extension ChatStore {
                 // The engine keys resume/stop by this header; remote routes have
                 // no engine to key, so it stays local-only.
                 let streamIdentity = ChatStreamIdentity.value(conversationID: convID, model: activeModel)
+                var requestMessages = history
+                if !availableTools.isEmpty, !remote, !localSupportsToolRole {
+                    // Templates without a `tools` block (like Gemma 3) never
+                    // render the OpenAI `tools` array into the prompt; give
+                    // the model concise descriptions in the system block.
+                    let toolSummaryLines = availableTools.compactMap { info -> String? in
+                        guard let fn = info.openAIDefinition?["function"] as? [String: Any],
+                              let name = fn["name"] as? String else { return nil }
+                        let desc = (fn["description"] as? String) ?? info.displayName
+                        let props = ((fn["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.sorted() ?? []
+                        let argHint = props.isEmpty ? "no arguments" : "args: " + props.joined(separator: ", ")
+                        return "- \(name) (\(argHint)): \(desc)"
+                    }
+                    if !toolSummaryLines.isEmpty {
+                        let toolsNote = "Available tools:\n" + toolSummaryLines.joined(separator: "\n")
+                        if let sysIdx = requestMessages.firstIndex(where: { ($0["role"] as? String) == "system" }) {
+                            let existing = (requestMessages[sysIdx]["content"] as? String) ?? ""
+                            requestMessages[sysIdx]["content"] = existing.isEmpty ? toolsNote : existing + "\n\n" + toolsNote
+                        } else {
+                            requestMessages.insert(["role": "system", "content": toolsNote], at: 0)
+                        }
+                    }
+                }
                 var body: [String: Any] = [
-                    "messages": history,
+                    "messages": requestMessages,
                     "stream": true,
                     "temperature": temperature,
                     "top_p": sampling.topP,
@@ -860,7 +891,8 @@ extension ChatStore {
     nonisolated static func requestHistory(system: String, summary: String?,
                                            messages: [ChatMessage], from start: Int,
                                            archived: [ArchivedBlock]? = nil,
-                                           modalities: ModelModalities? = nil) -> [[String: Any]] {
+                                           modalities: ModelModalities? = nil,
+                                           supportsToolRole: Bool = true) -> [[String: Any]] {
         var history: [[String: Any]] = []
         var sys = system.trimmingCharacters(in: .whitespaces)
         if let summary, !summary.isEmpty {
@@ -870,19 +902,46 @@ extension ChatStore {
         if !sys.isEmpty { history.append(["role": "system", "content": sys]) }
         let safeStart = min(max(0, start), messages.count)
         let skipped = ChatMemoryService.archivedIndices(archived)
+        var toolNamesByCallID: [String: String] = [:]
+        if !supportsToolRole {
+            for message in messages {
+                for call in message.toolCalls ?? [] {
+                    let key = call.serverID ?? call.id.uuidString
+                    toolNamesByCallID[key] = call.name
+                }
+            }
+        }
         history += messages[safeStart...].enumerated().compactMap { offset, m -> [String: Any]? in
             guard !skipped.contains(safeStart + offset) else { return nil }
             if m.role == "tool", let callID = m.toolCallID {
-                return ["role": "tool", "tool_call_id": callID, "content": m.content]
+                if supportsToolRole {
+                    return ["role": "tool", "tool_call_id": callID, "content": m.content]
+                }
+                let toolLabel = toolNamesByCallID[callID] ?? callID
+                return ["role": "user", "content": "Tool result (\(toolLabel)):\n\(m.content)"]
             }
             let text = m.role == "assistant" ? m.parts.body : m.wireContent
             if m.role == "assistant", let calls = m.toolCalls, !calls.isEmpty {
-                let payload: [[String: Any]] = calls.map { call in
-                    ["id": call.serverID ?? call.id.uuidString,
-                     "type": "function",
-                     "function": ["name": call.name, "arguments": call.arguments]]
+                if supportsToolRole {
+                    let payload: [[String: Any]] = calls.map { call in
+                        ["id": call.serverID ?? call.id.uuidString,
+                         "type": "function",
+                         "function": ["name": call.name, "arguments": call.arguments]]
+                    }
+                    return ["role": "assistant", "content": text, "tool_calls": payload]
                 }
-                return ["role": "assistant", "content": text, "tool_calls": payload]
+                let callLines = calls.map { call -> String in
+                    let args = call.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let normalizedArgs = args.isEmpty ? "{}" : args
+                    let nameData = try? JSONSerialization.data(withJSONObject: [call.name])
+                    let encodedName = nameData.flatMap { String(data: $0, encoding: .utf8) }
+                        .map { String($0.dropFirst().dropLast()) } ?? "\"\(call.name)\""
+                    return "<tool_call>\n{\"name\": \(encodedName), \"arguments\": \(normalizedArgs)}\n</tool_call>"
+                }.joined(separator: "\n")
+                let combined = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? callLines
+                    : text + "\n" + callLines
+                return ["role": "assistant", "content": combined]
             }
             guard m.role != "assistant" || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
@@ -912,26 +971,54 @@ extension ChatStore {
             }
             return ["role": m.role, "content": text]
         }
-        // Strict templates (many small and medical finetunes ship the
-        // assertive "roles must alternate" Jinja) reject consecutive
-        // same-role messages with a 400 — which is exactly what a failed
-        // assistant turn leaves behind: user, (no reply), user. Merge
-        // consecutive user turns into one so a broken turn can never
-        // poison every later message in the conversation. Tool messages
-        // keep their required position (they follow their assistant call).
-        var alternationSafe: [[String: Any]] = []
+        return enforceStrictAlternation(history, ensureLeadingUser: !supportsToolRole)
+    }
+
+    /// Merges consecutive same-role user/assistant turns across both plain
+    /// strings and multimodal content arrays, and optionally ensures the first
+    /// non-system turn is always `"user"` for strict-alternating templates.
+    nonisolated static func enforceStrictAlternation(_ history: [[String: Any]],
+                                                     ensureLeadingUser: Bool = false) -> [[String: Any]] {
+        var normalized: [[String: Any]] = []
         for message in history {
-            if message["role"] as? String == "user",
-               let last = alternationSafe.last, last["role"] as? String == "user",
-               let text = message["content"] as? String,
-               let lastText = last["content"] as? String {
-                alternationSafe[alternationSafe.count - 1]["content"] =
-                    (lastText.isEmpty ? text : lastText + "\n\n" + text)
+            guard let role = message["role"] as? String else {
+                normalized.append(message)
+                continue
+            }
+            let canMergeUser = role == "user" && (normalized.last?["role"] as? String) == "user"
+            let hasCalls = ((message["tool_calls"] as? [[String: Any]])?.isEmpty == false)
+            let lastHasCalls = ((normalized.last?["tool_calls"] as? [[String: Any]])?.isEmpty == false)
+            let canMergeAssistant = role == "assistant"
+                && (normalized.last?["role"] as? String) == "assistant"
+                && !hasCalls && !lastHasCalls
+            if (canMergeUser || canMergeAssistant), let prev = normalized.last {
+                normalized[normalized.count - 1]["content"] = mergeContent(prev["content"], with: message["content"])
             } else {
-                alternationSafe.append(message)
+                normalized.append(message)
             }
         }
-        return alternationSafe
+        if ensureLeadingUser {
+            let firstNonSystem = normalized.first?["role"] as? String == "system" ? 1 : 0
+            if firstNonSystem < normalized.count,
+               (normalized[firstNonSystem]["role"] as? String) == "assistant" {
+                normalized.insert(["role": "user", "content": "(continued)"], at: firstNonSystem)
+            }
+        }
+        return normalized
+    }
+
+    private nonisolated static func mergeContent(_ lhs: Any?, with rhs: Any?) -> Any {
+        if let a = lhs as? String, let b = rhs as? String {
+            if a.isEmpty { return b }
+            if b.isEmpty { return a }
+            return a + "\n\n" + b
+        }
+        func asParts(_ value: Any?) -> [[String: Any]] {
+            if let parts = value as? [[String: Any]] { return parts }
+            if let text = value as? String, !text.isEmpty { return [["type": "text", "text": text]] }
+            return []
+        }
+        return asParts(lhs) + asParts(rhs)
     }
 
     /// Per-conversation usage rollup (roadmap item 6). Prompt tokens are
@@ -997,7 +1084,7 @@ extension ChatStore {
         if message.contains("bad_function_call") {
             return "The request failed. With tools enabled this is usually the file or conversation exceeding the context: raise it in Settings or use a smaller file. If you attached a video, make sure ffmpeg and ffprobe are available."
         }
-        return "HTTP \(status): \(message.prefix(300))"
+        return "HTTP \(status): \(message.prefix(600))"
     }
 
     nonisolated static func streamedError(from object: [String: Any]) -> String? {

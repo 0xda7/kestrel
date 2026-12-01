@@ -123,6 +123,76 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertTrue(invalid.isError)
         XCTAssertTrue(invalid.content.contains("Unknown IANA timezone"))
     }
+
+    func testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation() throws {
+        let call = ChatToolCall(serverID: "call_1", name: "get_datetime", arguments: "{}",
+                                result: "2026-11-30", state: .completed)
+        let messages = [
+            ChatMessage(role: "user", content: "What time is it?", imageURIs: ["data:image/png;base64,AAA"]),
+            ChatMessage(role: "user", content: "Also check UTC."),
+            ChatMessage(role: "assistant", content: "", toolCalls: [call]),
+            ChatMessage(role: "tool", content: "{\"timezone\":\"UTC\"}", toolCallID: "call_1"),
+            ChatMessage(role: "user", content: "And tomorrow?"),
+            ChatMessage(role: "assistant", content: "First reply"),
+            ChatMessage(role: "assistant", content: "Second reply"),
+        ]
+
+        let folded = ChatStore.requestHistory(
+            system: "Sys",
+            summary: nil,
+            messages: messages,
+            from: 0,
+            supportsToolRole: false
+        )
+        // Expected roles: system, user (merged multimodal + text), assistant (tool_call text),
+        // user (merged tool result + "And tomorrow?"), assistant (merged replies).
+        XCTAssertEqual(folded.map { $0["role"] as? String ?? "" },
+                       ["system", "user", "assistant", "user", "assistant"])
+        let asstCallText = try XCTUnwrap(folded[2]["content"] as? String)
+        XCTAssertTrue(asstCallText.contains("get_datetime"), asstCallText)
+        XCTAssertNil(folded[2]["tool_calls"])
+        let mergedToolAndUser = try XCTUnwrap(folded[3]["content"] as? String)
+        XCTAssertTrue(mergedToolAndUser.contains("Tool result (get_datetime):"), mergedToolAndUser)
+        XCTAssertTrue(mergedToolAndUser.contains("And tomorrow?"), mergedToolAndUser)
+        let mergedAsst = try XCTUnwrap(folded[4]["content"] as? String)
+        XCTAssertTrue(mergedAsst.contains("First reply\n\nSecond reply"), mergedAsst)
+
+        // Leading assistant turn inserts synthetic "(continued)" user message when non-tool-role.
+        let leadingAssistant = ChatStore.requestHistory(
+            system: "Sys",
+            summary: nil,
+            messages: [ChatMessage(role: "assistant", content: "Orphan assistant")],
+            from: 0,
+            supportsToolRole: false
+        )
+        XCTAssertEqual(leadingAssistant.map { $0["role"] as? String ?? "" }, ["system", "user", "assistant"])
+
+        // When supportsToolRole == true, standard OpenAI tool_calls & tool role survive unchanged.
+        let openAIHistory = ChatStore.requestHistory(
+            system: "",
+            summary: nil,
+            messages: [
+                ChatMessage(role: "assistant", content: "", toolCalls: [call]),
+                ChatMessage(role: "tool", content: "ok", toolCallID: "call_1"),
+            ],
+            from: 0,
+            supportsToolRole: true
+        )
+        XCTAssertEqual(openAIHistory.map { $0["role"] as? String ?? "" }, ["assistant", "tool"])
+    }
+
+    func testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole() {
+        let gemma3 = """
+        {{ bos_token }}{%- for message in loop_messages -%}{%- if (message['role'] == 'user') != (loop.index0 % 2 == 0) -%}{{ raise_exception("Conversation roles must alternate") }}{%- endif -%}{%- endfor -%}
+        """
+        XCTAssertFalse(EngineToolTemplate.supportsToolRole(template: gemma3, toolUseTemplate: nil))
+
+        let qwen = "{% for message in messages %}{% if message.tool_calls %}{{ message.tool_calls }}{% endif %}{% if message.role == 'tool' %}r{% endif %}{% endfor %}"
+        XCTAssertTrue(EngineToolTemplate.supportsToolRole(template: qwen, toolUseTemplate: nil))
+
+        let gemma4 = "{%- if tool_calls -%}<|tool_call>call:foo{}<tool_call|>{%- endif -%}"
+        XCTAssertTrue(EngineToolTemplate.supportsToolRole(template: gemma4, toolUseTemplate: nil))
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -134,5 +204,7 @@ extension ChatAndContextModernizationTests {
             .init(name: "testResolvedCtxMemoizationCachesAndInvalidates") { $0.testResolvedCtxMemoizationCachesAndInvalidates() },
             .init(name: "testChatStoreTokenCalibrationConvergesAndClampsBounds") { $0.testChatStoreTokenCalibrationConvergesAndClampsBounds() },
             .init(name: "testBuiltinDatetimeToolSchemaAndExecution") { try $0.testBuiltinDatetimeToolSchemaAndExecution() },
+            .init(name: "testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation") { try $0.testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation() },
+            .init(name: "testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole") { $0.testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole() },
         ])
 }

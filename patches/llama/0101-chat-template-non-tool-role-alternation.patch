@@ -1,0 +1,226 @@
+diff --git a/common/chat.cpp b/common/chat.cpp
+index 485671308..c36946bcb 100644
+--- a/common/chat.cpp
++++ b/common/chat.cpp
+@@ -992,33 +992,193 @@ static void map_developer_role_to_system(json & messages) {
+             if (message["role"] == "developer") {
+                 message["role"] = "system";
+             }
+         }
+     }
+ }
+ 
+ 
++// Append or prepend plain text onto a normalized message object, handling missing/null,
++// string, and typed-content-part array shapes cleanly.
++static void append_content_text(json & msg, const std::string & extra, bool prepend = false) {
++    if (extra.empty()) {
++        if (!msg.contains("content") || msg["content"].is_null()) {
++            msg["content"] = "";
++        }
++        return;
++    }
++    if (!msg.contains("content") || msg["content"].is_null()) {
++        msg["content"] = extra;
++        return;
++    }
++    auto & content = msg["content"];
++    if (content.is_string()) {
++        const std::string existing = content.get<std::string>();
++        if (existing.empty()) {
++            content = extra;
++        } else {
++            content = prepend ? (extra + "\n" + existing) : (existing + "\n" + extra);
++        }
++        return;
++    }
++    if (content.is_array()) {
++        if (prepend) {
++            json updated = json::array();
++            updated.push_back(json{{"type", "text"}, {"text", extra}});
++            for (const auto & item : content) {
++                updated.push_back(item);
++            }
++            content = std::move(updated);
++        } else {
++            content.push_back(json{{"type", "text"}, {"text", extra}});
++        }
++    }
++}
++
+ // if first message is system and template does not support it, merge it with next message
+ static void system_message_not_supported(json & messages) {
+     if (!messages.empty() && messages.front().at("role") == "system") {
+         if (messages.size() > 1) {
+             LOG_DBG("Merging system prompt into next message\n");
+-            auto & first_msg = messages.front();
+-            auto & second_msg = messages[1];
+-            second_msg["content"] = first_msg.at("content").get<std::string>()
+-                + "\n" + second_msg.at("content").get<std::string>();
++            const auto & first_msg = messages.front();
++            std::string sys_text;
++            if (first_msg.contains("content") && first_msg["content"].is_string()) {
++                sys_text = first_msg["content"].get<std::string>();
++            }
++            append_content_text(messages[1], sys_text, /* prepend= */ true);
+             messages.erase(0);
+         } else {
+             LOG_WRN("Removing system prompt due to template not supporting system role\n");
+             messages.erase(0);
+         }
+     }
+ }
+ 
++// Templates without tool-call support (e.g. Gemma 3) drop `assistant.tool_calls`
++// or choke on `role == "tool"`. Fold calls into text on the assistant turn and
++// fold tool outputs into labeled user turns.
++static void tool_calls_not_supported(json & messages) {
++    GGML_ASSERT(messages.is_array());
++    for (auto & msg : messages) {
++        const std::string role = msg.value("role", "");
++        if (role == "assistant" && msg.contains("tool_calls") && msg["tool_calls"].is_array() && !msg["tool_calls"].empty()) {
++            std::string folded;
++            for (const auto & tc : msg["tool_calls"]) {
++                const auto fn = tc.contains("function") && tc["function"].is_object() ? tc["function"] : json::object();
++                const std::string name = fn.value("name", "");
++                if (name.empty()) {
++                    continue;
++                }
++                std::string args_str = "{}";
++                if (fn.contains("arguments")) {
++                    const auto & args = fn["arguments"];
++                    if (args.is_string()) {
++                        const std::string raw = args.get<std::string>();
++                        args_str = raw.empty() ? "{}" : raw;
++                    } else if (!args.is_null()) {
++                        args_str = args.dump();
++                    }
++                }
++                if (!folded.empty()) {
++                    folded += "\n";
++                }
++                folded += "<tool_call>\n{\"name\": " + json(name).dump() + ", \"arguments\": " + args_str + "}\n</tool_call>";
++            }
++            append_content_text(msg, folded);
++            msg.erase("tool_calls");
++        } else if (role == "tool") {
++            std::string label;
++            if (msg.contains("name") && msg["name"].is_string() && !msg["name"].get<std::string>().empty()) {
++                label = msg["name"].get<std::string>();
++            } else if (msg.contains("tool_call_id") && msg["tool_call_id"].is_string() && !msg["tool_call_id"].get<std::string>().empty()) {
++                label = msg["tool_call_id"].get<std::string>();
++            }
++            const std::string header = label.empty() ? "Tool result:" : ("Tool result (" + label + "):");
++            append_content_text(msg, header, /* prepend= */ true);
++            msg["role"] = "user";
++            msg.erase("tool_call_id");
++            msg.erase("name");
++        }
++    }
++}
++
++static bool has_nonempty_tool_calls(const json & msg) {
++    return msg.contains("tool_calls") && msg["tool_calls"].is_array() && !msg["tool_calls"].empty();
++}
++
++static void merge_message_content(json & dst, const json & src) {
++    if (!src.contains("content") || src["content"].is_null()) {
++        return;
++    }
++    const auto & src_c = src["content"];
++    if (!dst.contains("content") || dst["content"].is_null()) {
++        dst["content"] = src_c;
++        return;
++    }
++    auto & dst_c = dst["content"];
++    if (dst_c.is_string() && src_c.is_string()) {
++        const std::string a = dst_c.get<std::string>();
++        const std::string b = src_c.get<std::string>();
++        if (a.empty()) {
++            dst_c = b;
++        } else if (!b.empty()) {
++            dst_c = a + "\n\n" + b;
++        }
++        return;
++    }
++    json parts = json::array();
++    if (dst_c.is_array()) {
++        for (const auto & item : dst_c) {
++            parts.push_back(item);
++        }
++    } else if (dst_c.is_string() && !dst_c.get<std::string>().empty()) {
++        parts.push_back(json{{"type", "text"}, {"text", dst_c.get<std::string>()}});
++    }
++    if (src_c.is_array()) {
++        for (const auto & item : src_c) {
++            parts.push_back(item);
++        }
++    } else if (src_c.is_string() && !src_c.get<std::string>().empty()) {
++        parts.push_back(json{{"type", "text"}, {"text", src_c.get<std::string>()}});
++    }
++    dst["content"] = std::move(parts);
++}
++
++// Merges consecutive same-role user/assistant turns and ensures the first
++// non-system turn is always a user turn for strict-alternating templates.
++static void enforce_strict_role_alternation(json & messages) {
++    if (!messages.is_array() || messages.empty()) {
++        return;
++    }
++    json merged = json::array();
++    for (const auto & msg : messages) {
++        const std::string role = msg.value("role", "");
++        if ((role == "user" || role == "assistant") && !merged.empty() && merged.back().value("role", "") == role
++            && !has_nonempty_tool_calls(msg) && !has_nonempty_tool_calls(merged.back())) {
++            merge_message_content(merged.back(), msg);
++        } else {
++            merged.push_back(msg);
++        }
++    }
++    size_t first_non_sys = (!merged.empty() && merged.front().value("role", "") == "system") ? 1 : 0;
++    if (first_non_sys < merged.size() && merged[first_non_sys].value("role", "") == "assistant") {
++        json with_lead = json::array();
++        for (size_t i = 0; i < merged.size(); ++i) {
++            if (i == first_non_sys) {
++                with_lead.push_back(json{{"role", "user"}, {"content", "(continued)"}});
++            }
++            with_lead.push_back(merged[i]);
++        }
++        messages = std::move(with_lead);
++    } else {
++        messages = std::move(merged);
++    }
++}
++
+ static void requires_non_null_content(json & messages) {
+     GGML_ASSERT(messages.is_array());
+     for (auto & message : messages) {
+         if (message.contains("tool_calls") && !message.contains("content")) {
+             message["content"] = "";
+         }
+     }
+ }
+@@ -1340,16 +1500,23 @@ static common_chat_params common_chat_templates_apply_jinja(const struct common_
+         workaround::system_message_not_supported(params.messages);
+     }
+ 
+     if (tmpl.original_caps().supports_tool_calls) {
+         // some templates will require the content field in tool call messages
+         // to still be non-null, this puts an empty string everywhere where the
+         // content field is null
+         workaround::requires_non_null_content(params.messages);
++    } else {
++        workaround::tool_calls_not_supported(params.messages);
++    }
++
++    if (!tmpl.original_caps().supports_tool_calls ||
++        src.find("roles must alternate") != std::string::npos) {
++        workaround::enforce_strict_role_alternation(params.messages);
+     }
+ 
+     if (tmpl.original_caps().supports_object_arguments) {
+         workaround::func_args_not_string(params.messages);
+     }
+ 
+     params.extra_context = common_chat_extra_context();
+     for (auto el : inputs.chat_template_kwargs) {

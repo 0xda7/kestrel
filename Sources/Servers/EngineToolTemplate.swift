@@ -82,13 +82,49 @@ enum EngineToolTemplate {
         template.contains("<|tool_call_start|>")
     }
 
+    /// Resolves a model identity (full `.gguf` path or router alias) to a local
+    /// GGUF path when present on disk.
+    static func resolveGGUFPath(_ modelIdentity: String) -> String {
+        guard !modelIdentity.isEmpty else { return "" }
+        if FileManager.default.fileExists(atPath: modelIdentity) {
+            return modelIdentity
+        }
+        return LocalModel.scan(in: ServerSettings.modelsDirectory)
+            .first(where: { ServerSettings.routerAlias(for: $0.url.path) == modelIdentity })?
+            .url.path ?? modelIdentity
+    }
+
+    /// True when a Jinja chat template natively renders `tool_calls` and/or
+    /// `"tool"` role turns rather than only supporting alternating
+    /// `user`/`assistant` prose (e.g., Gemma 3).
+    static func supportsToolRole(template: String, toolUseTemplate: String? = nil) -> Bool {
+        if toolUseTemplate != nil { return true }
+        return template.contains("tool_calls")
+            || template.contains("'tool'")
+            || template.contains("\"tool\"")
+            || template.contains("<|tool_call")
+            || template.contains("[TOOL_CALLS]")
+            || template.contains("<tool_call>")
+    }
+
     /// The active model's template speaks a native tool-call syntax. Never
     /// throws: unreadable metadata means "unknown", and unknown keeps the
     /// envelope — the conservative path for GLM-class prose emitters, which
     /// are the templates the envelope was built for.
     static func activeModelSpeaksNativeToolCalls(_ modelPath: String) -> Bool {
-        guard let (template, _) = chatTemplates(at: modelPath) else { return false }
+        let resolved = resolveGGUFPath(modelPath)
+        guard let (template, _) = chatTemplates(at: resolved) else { return false }
         return speaksNativeToolCalls(template: template)
+    }
+
+    /// True unless the active model's GGUF template is readable and lacks
+    /// `tool_calls` / `"tool"` role support (such as Gemma 3's strict
+    /// alternating `user`/`assistant` template). Unknown/missing metadata
+    /// preserves the OpenAI `tool_calls` + `role: "tool"` wire format.
+    static func activeModelSupportsToolRole(_ modelPath: String) -> Bool {
+        let resolved = resolveGGUFPath(modelPath)
+        guard let (template, toolUseTemplate) = chatTemplates(at: resolved) else { return true }
+        return supportsToolRole(template: template, toolUseTemplate: toolUseTemplate)
     }
 
     /// Derives the override file for a model, or nil when the engine should

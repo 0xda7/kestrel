@@ -3,6 +3,27 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+Hotfix release resolving HTTP 400 Jinja template crashes on models without native
+`tool_calls` / `"tool"` role support (such as Gemma 3) after executing a tool call
+or sending consecutive same-role turns.
+
+### Fixed
+
+- **Non-tool Jinja template crash on tool follow-up turns (`common/chat.cpp`, `EngineToolTemplate`, `ChatStore+Streaming`)**:
+  added `patches/llama/0101-chat-template-non-tool-role-alternation.patch` and
+  app-side GGUF template inspection (`EngineToolTemplate.activeModelSupportsToolRole`)
+  so models without native `tool_calls` or `role == "tool"` template branches (e.g.,
+  Gemma 3's strict alternating template) receive tool call requests as structured
+  `<tool_call>` assistant text, tool outputs as labeled `user` turns, and
+  guaranteed `user`/`assistant` alternation across both plain strings and
+  multimodal `content` arrays (`testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation`,
+  `testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole`).
+- **Expanded server error message excerpt**: `ChatStore.describeServerError` now
+  surfaces up to 600 characters (up from 300) so template diagnostics are not
+  truncated mid-word (`Error: Ji`).
+
 ## [0.91.0] - 2026-11-30
 
 Architectural modernization, RDNA Metal correctness, security hardening, and
