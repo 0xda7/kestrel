@@ -2,19 +2,18 @@
 
 # Kestrel
 
-**Run large language models locally on Intel Macs with AMD GPUs.**
+**High-speed local AI for macOS — built for Intel Macs with AMD GPUs and Apple Silicon.**
 
-Native macOS app · Metal acceleration · No cloud, no accounts, no per-token costs
+Run LLMs, sandboxed coding agents, vision, Whisper transcription, image generation, and video synthesis locally on your Mac. Zero accounts. Zero telemetry. Zero per-token fees.
 
 [![Build & Release](https://github.com/0xda7/kestrel/actions/workflows/build.yml/badge.svg)](https://github.com/0xda7/kestrel/actions/workflows/build.yml)
+[![Release v0.93.1](https://img.shields.io/badge/release-v0.93.1-success)](https://github.com/0xda7/kestrel/releases/tag/v0.93.1)
+[![Platform](https://img.shields.io/badge/platform-macOS%2014%2B%20(Apple%20Silicon%20%7C%20Intel%20%2B%20AMD%20GPU)-lightgrey)](#download--requirements)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%2014%2B%20(Intel%20%2B%20AMD%20GPU)-lightgrey)](#requirements)
 [![Status: Beta](https://img.shields.io/badge/status-beta-orange)](https://github.com/0xda7/kestrel/issues)
-[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4%EF%B8%8F%20support%20the%20project-ea4aaa)](#support-the-project)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21908524.svg)](https://doi.org/10.5281/zenodo.21908524)
 
-### [⬇️ Download the latest release](https://github.com/0xda7/kestrel/releases/latest) · [📝 Changelog](CHANGELOG.md)
-
+### [Download v0.93.1](https://github.com/0xda7/kestrel/releases/tag/v0.93.1) · [Changelog](CHANGELOG.md) · [Security Policy](SECURITY.md) · [Architecture ADRs](docs/adr/README.md) · [Roadmap](ROADMAP.md)
 
 <img src="Assets/home.jpg" alt="Kestrel home screen — hardware detection and model recommendations" width="760">
 
@@ -22,448 +21,259 @@ Native macOS app · Metal acceleration · No cloud, no accounts, no per-token co
 
 ---
 
-## What is Kestrel?
+## Executive Summary
 
-Kestrel lets you run modern open LLMs **entirely on your own Mac** — your chats never leave the machine, there are no accounts, and there's nothing to pay per token.
+Most local LLM apps treat Apple Silicon as the only Mac platform. Intel Macs, Mac Pros, eGPU workstations, and Hackintosh builds with discrete AMD Radeon GPUs are left behind: stock `llama.cpp` produces **corrupted output** on AMD Metal wave64 GPUs, drops Flash Attention to slow CPU fallbacks, and stalls the AMD driver during long Mixture-of-Experts (MoE) generations.
 
-Most local-LLM tools on macOS only target Apple Silicon. Intel Macs with discrete AMD GPUs — including Hackintosh builds — get left behind: the stock engines produce **corrupted output** on AMD dGPUs and read model weights over PCIe at a fraction of the possible speed.
+**Kestrel solves that at the Metal kernel level and packages the entire stack inside a native macOS 14+ SwiftUI application.** It ships reproducibly patched static engines (`llama.cpp`, `whisper.cpp`, `stable-diffusion.cpp`) with zero external Swift dependencies, giving discrete AMD GPUs reliable, high-throughput inference alongside full support for Apple Silicon Macs:
 
-**Kestrel fixes that.** It bundles `llama.cpp` built with AMD-specific patches and wraps it in a polished native SwiftUI app — so a card like the RX 6700 XT goes from unusable to genuinely fast:
-
-| | Stock llama.cpp on AMD dGPU | Kestrel |
+| Workload on AMD Radeon RX 6700 XT (12 GB) | Stock `llama.cpp` on Metal | Kestrel Bundled Engine |
 |---|---|---|
-| Output | corrupted | correct |
-| Qwen3-8B generation | 0.6–2.6 t/s | **~61 t/s** |
-| Qwen3.6-35B (MoE) generation | unusable | **~29 t/s**, flat on long runs |
+| Attention & matrix output | Corrupted on wave64 / CPU fallback on quantized KV | Bit-exact GPU kernels (`KestrelGEMM` + AMD FA) |
+| **Qwen3-8B (Q4_K_M)** decode speed | 0.6–2.6 t/s | **~61 t/s** (`851 t/s` prompt) |
+| **Qwen3.6-35B-A3B (Q4_K_S, MoE)** | Unusable / driver stall | **~29 t/s**, flat across long runs (`475 t/s` prompt) |
 
-It opens, detects your hardware, and recommends models that will actually run well — no guesswork.
+---
 
-## Features
+## Who Kestrel Is For
 
-- **Native chat** — multiple persistent conversations, full Markdown with code-copy, regenerate, system prompt, live tokens/sec, file attachments, conversation forking and per-message metrics
-- **Agent tools and MCP** — the model can read, edit and run files and commands with per-step permission, run JavaScript in a sandbox, and use tools from external Model Context Protocol servers you connect
-- **Choose your assistant backend** — every conversation can run through the local bundled engine (with automatic VRAM Safe-Fit guardrails for discrete GPUs), a configured remote OpenAI- or Anthropic-compatible provider (Keychain-stored keys), or **Merlin** (Kestrel's built-in sandboxed & verified task-agent kernel)
-- **GPU speech and subtitle studio** — Whisper.cpp transcribes microphone dictation into one clean paragraph, while the Audio workspace can disable Silero VAD, use Whisper.cpp's native defaults or tune it with calibrated profiles, previews audio or video with a synchronized editable transcript, preserves recoverable original and translated tracks, keeps Chat translation consistent with context and a glossary, and exports SRT, VTT, TXT, JSON or a captioned MOV; nothing leaves the Mac
-- **Vision** — attach images (or paste a screenshot with Cmd+V) and vision-capable models describe them; the matching projector (`mmproj`) is paired automatically
-- **Image generation (beta)** — a local text-to-image studio (stable-diffusion.cpp on the same AMD Metal stack): text-to-image and image-to-image, with a model catalog sized to your VRAM, a live preview of the image forming, and an **upscaler** that takes your own photos too (x2/x4, batches, and a drag-to-compare view)
-- **Model manager** — a curated catalog with **per-model VRAM/RAM estimates for *your* hardware**, plus Hugging Face browsing sorted by trending, downloads, likes or last update, downloads with live progress, and a flag when a repo re-publishes a model you already have
-- **MoE-aware** — automatic `--n-cpu-moe` calculation so 35B-class Mixture-of-Experts models run well on 12 GB GPUs
-- **Speculative decoding, automatic and lossless** — MTP engages by itself on models that ship the head, and DFlash uses a small per-model draft when one is downloaded; both size themselves to your VRAM, back off on content where drafting doesn't pay, and never change the output
-- **Bundled engine** — official llama.cpp with the **AMD Flash Attention kernel** on by default, so attention runs on the GPU instead of falling back to the CPU (see the [research note](#research-amd-gpus-on-metal))
-- **Benchmarks** — measure prompt/generation speed per configuration, with history and side-by-side comparison charts
-- **OpenAI-compatible API** — use it at `http://127.0.0.1:8080`, with optional local-network access and Bonjour discovery; can also serve embeddings for local RAG clients
-- **Router mode** — one server that auto-loads whichever model each OpenAI-compatible request names, no restart between models; external clients and the built-in chat switch on the fly
-- **Multiple servers** — run several independent engine instances at once from the Dashboard, each with its own model, GPU, port and profile; serve different models side by side or pin one model per GPU
-- **Multi-GPU and eGPU** — split a model across all your GPUs or an exact set of cards (validated on dual-GPU setups); external GPUs run at full speed with VRAM-resident weights
-- **Every parameter explained** — bilingual tooltips and built-in docs (English/Spanish)
-- **Profiles, menu bar mode, auto-start** — save full configurations and switch with one click
+| Audience | Core Pain Solved | Key Kestrel Capabilities |
+|---|---|---|
+| **Intel Mac, Mac Pro & Hackintosh AMD GPU Owners** | Corrupted output, `0.6–2.6 t/s` CPU fallbacks, driver hangs on MoE/eGPU setups | Custom `KestrelGEMM` RDNA prefill kernels, wave64 GCN/Vega shaders, persistent staging buffers, TurboQuant KV cache |
+| **Apple Silicon (`M1`–`M4`) Power Users & Builders** | Bloated Electron wrappers, cloud token spend, lack of verified local tool safety | Zero-dependency SwiftUI app (`~70 MB` DMG), local OpenAI/Anthropic routing, sandboxed tools & Merlin verified runtime |
+| **Software Engineers & Local Coding Agent Users** | Slow IDE cold prefills (`VS Code`, `Cline`, `Continue`), manual GGUF tuning | OpenAI-compatible loopback API (`127.0.0.1:8080/v1`), auto-loading Router Mode, KV disk persistence, VRAM Safe-Fit guardrails |
+| **Privacy-First Teams, Legal, Medical & Media Creators** | Confidential documents, audio, and images cannot be uploaded to cloud APIs | Local-only Whisper dictation & subtitle studio (SRT/VTT/MOV), vision (`mmproj`), `stable-diffusion.cpp` images/upscaling |
 
-### In testing 🧪
+---
 
-These are new and still being validated — enable them in Settings, but expect rough edges:
+## Download & Requirements
 
-- **Video generation (experimental, first cut)** — a Video mode next to Chat and Images, on the same stable-diffusion.cpp engine, with Wan 2.1/2.2, LTX-2 and HunyuanVideo. Read this before downloading 7 GB: a few seconds of video take minutes, 49 frames at 480p already fill a 12 GB card, and **only Wan 2.1 1.3B fits one at all** — the others ask for 24 GB or more. Asking for more frames or more pixels than fit fails instead of degrading. The clip comes back as frames you can scrub, and exports to mp4. The engine side is measured; the interface is new and the defaults will move.
-- **Remember conversations (disk cache)** — persists each chat's KV cache so reopening it, or restarting the app, skips re-processing the prompt; the reload is byte-exact, and an 8.6k-token chat comes back in 0.9 s instead of 24.8 s of re-prefilling. Also pre-warms the cache for external clients (VS Code/Cline), so their first request skips the multi-minute cold prefill.
-- **Prompt cache reuse** — reuses the cache across mid-prompt edits (coding assistants) and trimmed reasoning instead of reprocessing. Fast but approximate; toggle it off in Settings for exact, reproducible output.
-- **Split model across GPUs** — validated on a dual-GPU setup (RX 6900 XT + RX 6800 XT eGPU): a 35B MoE with all experts in VRAM generated at ~3× the single-GPU-offload speed, and testers run 122B-class models across four cards. You can pick the exact set of cards per server; it stays flagged experimental in the UI while more configurations report back.
-- **Tensor split (`--split-mode tensor`)** — splits every tensor instead of assigning whole layers per card, so both GPUs work on the same token. Now selectable in Settings, next to the fast event hand-off it needs (on by default with a split). It costs one all-reduce per layer, a fixed price per token: a 14B still generates faster split by layers, while a 27B on a dual card gains in both phases (281 → 377 t/s prompt, 8.1 → 11.6 generated). Within the all-reduce the transfer is chosen per batch, the Infinity Fabric peer copy for prompts and events for generation.
+> **Platform Availability Truth (for users and contributors):**
+> - **Available today (`v0.93.1`):** **macOS 14 (Sonoma) or later** on **Apple Silicon (`arm64`)**, **Intel AVX2 (`x86_64`)**, and **Legacy pre-AVX2 Intel Xeon (`noavx2`)**.
+> - **Not yet available:** Native **Windows** and **Linux** installers are **not shipped today** (Kestrel's app UI and Metal stack are SwiftUI/AppKit/Metal/IOKit). Cross-platform extraction is tracked in [ROADMAP.md](ROADMAP.md).
 
-### A native chat that stays out of your way
+### Release Builds ([`v0.93.1`](https://github.com/0xda7/kestrel/releases/tag/v0.93.1))
 
-Persistent conversations, Markdown with one-click code copy, and a live tokens/sec readout so you always know how fast the model is going.
+| Mac Architecture | Download Asset | Size | SHA-256 Digest |
+|---|---|---:|---|
+| **Apple Silicon (`M1` / `M2` / `M3` / `M4`)** | [`Kestrel-v0.93.1-arm64.dmg`](https://github.com/0xda7/kestrel/releases/download/v0.93.1/Kestrel-v0.93.1-arm64.dmg) | 68.15 MiB | `2acc477d0e1bd69a148533a5e50a89f146affa60b64c4f791d4fb7984ae8210b` |
+| **Intel Mac (AVX2, 2013+ / Hackintosh)** | [`Kestrel-v0.93.1.dmg`](https://github.com/0xda7/kestrel/releases/download/v0.93.1/Kestrel-v0.93.1.dmg) | 71.94 MiB | `89a735a3d1f7ce1261321071c0fbef74cba066324f54f992199cc4a68ac0dc38` |
+| **Legacy Intel Mac (pre-AVX2 Xeon, Mac Pro 5,1)** | [`Kestrel-v0.93.1-noavx2.dmg`](https://github.com/0xda7/kestrel/releases/download/v0.93.1/Kestrel-v0.93.1-noavx2.dmg) | 70.82 MiB | `93517ca81cd1a40a84e17a43b6bfbee8db1c2ce24d06f48c70a56e38bca136c9` |
+
+### First-Launch Note (Ad-Hoc Signed — No Apple Developer ID)
+
+Public Kestrel builds are **ad-hoc signed** and not notarized with a paid Apple Developer ID. On first launch after dragging `Kestrel.app` into `/Applications`, macOS Gatekeeper will report that the developer cannot be verified. That is expected:
+
+1. Verify the downloaded `.dmg` against [`checksums.txt`](https://github.com/0xda7/kestrel/releases/download/v0.93.1/checksums.txt) (`shasum -a 256 -c checksums.txt`).
+2. Open **System Settings → Privacy & Security** and click **Open Anyway**, or run once in Terminal:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Kestrel.app
+   ```
+3. **Self-contained & self-updating:** All inference engines live inside `Kestrel.app` (no Homebrew or Python required). In-app updates download without browser quarantine, verify exact `checksums.txt` SHA-256 digests over GitHub HTTPS, and stay pinned to your architecture channel (`arm64`, `standard`, or `noavx2`).
+
+### Hardware Requirements
+
+- **OS:** macOS 14.0+
+- **GPU:** Apple Silicon unified memory **or** Intel Mac / Hackintosh with a Metal-capable AMD GPU (e.g., RDNA RX 5000/6000 series, Radeon Pro 5000M series, Vega, Radeon VII, RX 500 series; Hackintosh RDNA 2 works with [NootRX](https://github.com/ChefKissInc/NootRX))
+- **Memory:** 16 GB system RAM minimum (32 GB+ recommended for 35B-class MoE offload)
+
+---
+
+## Product Capabilities
+
+### 1. Native Chat, Vision & Persistent Context
+- **Full conversation workspace:** Multiple persistent threads, branch forking, Markdown rendering with one-click code copy, inline reasoning bubbles (`<think>`), file attachments, and per-message prompt/generation tok/s metrics.
+- **Multimodal vision:** Attach images or paste screenshots (`Cmd+V`) across Gemma 3, Gemma 4, Qwen3-VL, and Qwen3.5/3.6; sibling `mmproj` projectors pair automatically and run attention on AMD GPUs (~250–360 MB VRAM vs 3.4–4.7 GB fallback).
+- **Per-backend routing:** Run each conversation against the bundled local `llama-server` (with **VRAM Safe-Fit** automatic layer/context guardrails), a configured **OpenAI- or Anthropic-compatible remote provider**, or **Merlin**.
 
 <div align="center">
   <img src="Assets/chat.jpg" alt="Kestrel native chat" width="760">
 </div>
 
-### Models picked for your machine
+### 2. Sandboxed Agentic Runtime & MCP
+- **Built-in tool loop & permission gates:** Read, edit, write, search (`grep`/glob), fetch URLs, and run shell commands gated behind explicit per-conversation folder selection (`toolCwd`), per-turn consent prompts, and configurable turn budgets.
+- **Merlin Verified Agent Kernel:** Optional deterministic runtime featuring a workspace-locked JSONL ledger, macOS `sandbox-exec` confinement (plus opt-in fail-closed `requireOSConfinement`), post-condition **Guardian**, adversarial **Completion Verifier**, preemptive Stop cancellation (`SIGTERM` → `SIGKILL`), and per-family model profiles (Gemma 4/3, Qwen3/3.5, Llama 3, Mistral, Spark, LFM2.5, DeepSeek, GLM-4).
+- **Isolated JavaScript Sandbox (`run_javascript`):** Runs compute snippets inside a non-persistent `WKWebView` + Web Worker with `connect-src 'none'` CSP and bounded execution timeouts.
+- **Model Context Protocol (MCP):** Connect external stdio, HTTP, SSE, or WebSocket MCP tool servers. Local stdio MCP children run with an explicit session-key environment allowlist (stripping ambient API keys and `SSH_AUTH_SOCK`), a `4 MiB` frame cap, and secret-scrubbed logs.
 
-Kestrel reads your GPU and RAM and suggests models by use case — fastest, balanced, top quality, coding — each with an honest estimate of how it'll run. Browse a curated catalog or search Hugging Face directly.
+### 3. Hardware-Aware Model Manager & Multi-Server Engine Control
+- **Honest local fit estimates:** Reads your exact GPU VRAM, memory bandwidth, and system RAM to size models before downloading, and computes `--n-cpu-moe` automatically for MoE models.
+- **Hugging Face discovery & resilient downloads:** Browse curated models or search Hugging Face live. Downloads verify file SHA-256 checksums, recover automatically from interrupted `.download` partials across app restarts (newest-first across `~/models`, `imagen/`, and `whisper/`), and bound concurrent transfers (`2` active) with **Resume all / Pause all / Cancel** controls.
+- **Router Mode & Multi-Server Dashboard:** Serve OpenAI-compatible clients at `http://127.0.0.1:8080/v1` with dynamic on-demand model switching, or run multiple isolated engine instances pinned to separate GPUs/ports.
+- **Speculative Decoding (MTP & DFlash):** Automatically activates embedded Multi-Token Prediction heads or downloaded DFlash drafts when VRAM permits, backing off dynamically on low-acceptance workloads.
 
 <div align="center">
   <img src="Assets/models.jpg" alt="Kestrel model manager" width="760">
 </div>
 
-### Measure it on your own hardware
-
-The built-in benchmark runs prompt and generation tests for any configuration and charts them side by side, so you can find the sweet spot for your card.
+### 4. On-Device Audio, Vision, Image & Video Studios
+- **GPU Speech & Subtitle Studio:** Powered by `whisper.cpp` on Metal and Silero VAD. Supports live microphone dictation into Chat, full audio/video timeline review with synchronized editable cues, context-aware offline subtitle translation preserving original/translated tracks, and export to `SRT`, `VTT`, `TXT`, `JSON`, or burned-in `.mov`.
+- **Image Studio (Beta):** Built on `stable-diffusion.cpp` using Kestrel's Metal stack — text-to-image, image-to-image with mask editor, live step previews, and batch `2×`/`4×` upscaling with drag-to-compare preview.
+- **Video Studio (Experimental):** Supports Wan 2.1/2.2, LTX-2, and HunyuanVideo. Explicit VRAM check before generation: 49 frames at 480p fills a 12 GB card, and only Wan 2.1 1.3B fits 12 GB cards today (larger models require 24 GB+).
 
 <div align="center">
   <img src="Assets/benchmarks.jpg" alt="Kestrel benchmarks comparison" width="760">
 </div>
 
-Measured on the development card (**RX 6700 XT 12 GB**, RDNA 2, bundled engine 0.85.5, KV f16, `pp512` / `tg128`):
+---
 
-| Model | Type | Prompt (t/s) | Generation (t/s) |
+## Security & Privacy Architecture
+
+Kestrel enforces defense in depth across every local and network boundary (see [SECURITY.md](SECURITY.md) and [docs/adr/](docs/adr/README.md)):
+
+- **Loopback-only by default:** `llama-server` binds `127.0.0.1` and strips user `--host 0.0.0.0` overrides unless LAN mode and an API key are both explicitly enabled.
+- **Zero argv credential leaks:** Engine Bearer keys live in owner-only (`0600`) files under `~/Library/Application Support/Kestrel/secrets/` passed via `--api-key-file` (never exposed in `ps` arguments), and provider keys are isolated per route.
+- **Encrypted optional LAN access:** Enabling LAN sharing runs traffic through [`LocalTLSProxy`](Sources/Servers/LocalTLSProxy.swift) (TLS 1.2+ with an owner-only RSA-2048 identity capped at `64` concurrent connections).
+- **Strict off-loopback TLS:** Remote inference providers, remote MCP endpoints, and memory webhooks require `https://` / `wss://` off-loopback.
+- **Supply-chain integrity:** Zero external SwiftPM dependencies, CodeQL Swift scanning on every push/PR, scoped CI `GITHUB_TOKEN` (`contents: read` except tag `release`), and bundled C++/Metal binaries compiled statically from pinned 40-character upstream commits in [`scripts/build-engines.sh`](scripts/build-engines.sh) plus audited [`patches/`](patches/).
+
+---
+
+## Verified Benchmarks
+
+### Reference Hardware (AMD Radeon RX 6700 XT 12 GB, RDNA 2, KV `f16`, `pp512` / `tg128`)
+
+| Model | Class | Prompt (t/s) | Generation (t/s) |
 |---|---|---:|---:|
-| Llama-3.2-1B Q4_K_M | dense | 5770 | 254 |
-| gemma-3-4B Q4_K_M | dense | 1751 | 89 |
-| Qwen3-4B Q4_K_M | dense | 1562 | 98 |
-| Qwen3-8B Q4_K_M | dense | 851 | 61 |
-| Qwen3.5-9B Q4_K_M | dense | 743 | 52 |
-| gemma-4-12B Q4_K_XL | dense | 534 | 37 |
-| Qwen3.6-14B-A3B Q5_K_M | MoE, all experts in VRAM | 1243 | 67 |
-| gpt-oss-20B Q4_K_M | MoE, all experts in VRAM | 1305 | 94 |
-| gemma-4-26B-A4B MXFP4 | MoE, `--n-cpu-moe 16` | 595 | 25 |
-| Qwen3.6-35B-A3B Q4_K_S | MoE, `--n-cpu-moe 24` | 475 | 29 |
+| Llama-3.2-1B Q4_K_M | Dense | 5,770 | 254 |
+| Gemma-3-4B Q4_K_M | Dense | 1,751 | 89 |
+| Qwen3-4B Q4_K_M | Dense | 1,562 | 98 |
+| Qwen3-8B Q4_K_M | Dense | 851 | 61 |
+| Qwen3.5-9B Q4_K_M | Dense | 743 | 52 |
+| Gemma-4-12B Q4_K_XL | Dense | 534 | 37 |
+| Qwen3.6-14B-A3B Q5_K_M | MoE (all experts in VRAM) | 1,243 | 67 |
+| gpt-oss-20B Q4_K_M | MoE (all experts in VRAM) | 1,305 | 94 |
+| Gemma-4-26B-A4B MXFP4 | MoE (`--n-cpu-moe 16`) | 595 | 25 |
+| Qwen3.6-35B-A3B Q4_K_S | MoE (`--n-cpu-moe 24`) | 475 | 29 |
 
-Numbers vary with quant, context depth and cooling; the app records your own history so you can compare configurations directly.
+### `gpt-oss-20B` vs Apple Silicon Reference (`-ngl 99 -t 1 -fa 1 -b 2048 -ub 2048`)
 
-For scale, the same gpt-oss-20B run against the Apple Silicon numbers posted in llama.cpp's gpt-oss guide, same flags (`-ngl 99 -t 1 -fa 1 -b 2048 -ub 2048`):
-
-| test | RX 6700 XT | [Mac mini M4 Pro 64 GB](https://github.com/ggml-org/llama.cpp/discussions/15396#discussioncomment-14226807) | [MBP M3 Max 128 GB](https://github.com/ggml-org/llama.cpp/discussions/15396#discussioncomment-14224424) | [M4 Max 36 GB](https://github.com/ggml-org/llama.cpp/discussions/15396#discussioncomment-14225207) |
+| Test | RX 6700 XT 12 GB | [Mac mini M4 Pro 64 GB](https://github.com/ggml-org/llama.cpp/discussions/15396#discussioncomment-14226807) | [MBP M3 Max 128 GB](https://github.com/ggml-org/llama.cpp/discussions/15396#discussioncomment-14224424) | [M4 Max 36 GB](https://github.com/ggml-org/llama.cpp/discussions/15396#discussioncomment-14225207) |
 |---|---:|---:|---:|---:|
-| pp2048 | 1233 | 701 | 1348 | — |
-| pp8192 | **1088** | 619 | 1040 | — |
+| pp2048 | 1,233 | 701 | 1,348 | — |
+| pp8192 | **1,088** | 619 | 1,040 | — |
 | pp16384 | **919** | 535 | 908 | — |
 | pp32768 | **610** | 420 | 531 | — |
-| tg128 | 95.0 | 63.3 | 64.3 | 95.9 |
+| tg128 | 95.0 | 63.3 | 64.3* | 95.9 |
 
-A 2021 card holds its own: it trails the M3 Max on short prompts, leads it from 8k tokens up, and generates at the same rate as an M4 Max. Two things to keep in mind. The M3 Max `tg128` is low because that run was heat throttled, as the maintainer notes in the linked reply, so the M4 Max figure is the one to compare generation against; both it and the run here measured generation on its own, which is what avoids the throttling. And the file is not the same: theirs is the stock MXFP4 build, ours a `Q4_K_M` repack. That matters less than the name suggests, because **87% of our file is still MXFP4** — the 72 expert tensors keep the model's native format, and only the remaining 13% (attention, embeddings, norms) is repacked to Q8_0/Q5_0/Q4_K, which is why it weighs 10.81 GiB against their 11.27.
+*\*M3 Max `tg128` reference was thermally throttled per the linked upstream post; compare decode throughput against M4 Max (`95.9 t/s`). Both files retain native MXFP4 expert weights (`10.81 GiB` Q4_K_M repack vs `11.27 GiB` stock MXFP4).*
 
-## Agentic capabilities
+### Community Contributed Benchmarks (`pp512` / `tg128`)
 
-Kestrel is not only a chat window — the model can act on your machine, and every one of these paths is confined and attributed:
+| GPU | System | Model | Prompt (t/s) | Generation (t/s) |
+|---|---|---|---:|---:|
+| Radeon RX 6950 XT 16 GB | Unreported | Qwen3-Coder-30B-A3B Q4_K_M (`ncmoe 23`) | 587.3 | 47.8 |
+| Radeon RX 6950 XT 16 GB | Unreported | Gemma-4-12B Q4_K_M (dense) | 595.7 | 53.4 |
+| Radeon Pro Vega II 32 GB (GCN) | Mac Pro 2019 (Xeon W 12-core, 96 GB) | Qwen3.6-35B-A3B Q4_K_S (all VRAM) | 284.7 | 42.1 |
+| Radeon Pro Vega II 32 GB (GCN) | Mac Pro 2019 (Xeon W 12-core, 96 GB) | Gemma-4-26B-A4B Q4_K_M (MoE) | 190.3 | 47.9 |
+| Radeon RX 6900 XT 16 GB | Mac Pro 2019 (Xeon W 16-core, 96 GB) | Qwen3-4B Q4_K_M (dense) | 291.4 | 97.5 |
+| Radeon RX 5600 XT 6 GB | Hackintosh (i5-12400F, DDR5) | Qwen3-4B Q4_K_M (dense) | 100.0 | 52.1 |
+| Radeon Pro 5500M 8 GB | MacBook Pro 16" 2019 (Core i9-9980HK) | Spark-X2.5 1.7B Q8_0 (dense) | 1,013.9 | 54.9 |
+| Radeon Pro 5500M 8 GB | MacBook Pro 16" 2019 (Core i9-9980HK) | Spark-X2.5 4B Q4_K_M (dense) | 395.9 | 33.0 |
 
-- **Agent tools** — the assistant can read and edit files, run shell commands, and fetch URLs, with every step gated behind a per-conversation switch, a per-turn permission prompt, and a configurable turn budget. Tool results are attributed to the tool that produced them and shown inline.
-- **JavaScript sandbox** — a browserless JS tool runs compute snippets without shell access.
-- **MCP (Model Context Protocol)** — connect external tool servers over stdio or HTTP; their tools appear alongside the built-ins and stay scoped to the servers you enabled. Responses are delivered as typed records, and a hung server answers with a timeout instead of hanging the turn.
-- **Merlin verified agent runtime** — switch Agent Engine to **Merlin** in Settings to run multi-step workspace tasks inside a sandboxed directory with a deterministic JSONL ledger, post-condition guardian, adversarial completion verifier, preemptive stop cancellation, and per-family profiles (Gemma 4, Gemma 3, Qwen3/3.5, Llama 3, Mistral, Spark, LFM2.5, DeepSeek, GLM-4).
-- **Encrypted LAN serving & remote providers** — share local models across your trusted network over automatic TLS 1.2+ (`LocalTLSProxy`), or route individual setups to remote OpenAI- or Anthropic-compatible providers with Keychain-stored API keys.
-- **OpenAI-compatible API** — external agents (VS Code, CLI tools, your own scripts) can drive Kestrel's models at `http://127.0.0.1:8080/v1`, including router mode, which loads whatever model each request names.
+---
 
-## Install
+## Messaging & Positioning Rails (For Contributors & Marketing Agents)
 
-1. **[Download the latest `.dmg`](https://github.com/0xda7/kestrel/releases/latest)**, open it, and drag **Kestrel** to Applications.
-2. The app is fully self-contained — the inference engines ship inside the bundle. No Homebrew, no Python, nothing else to install.
+All external communications, landing pages, release announcements, and campaign copy must remain strictly aligned with verified facts below:
 
-> **First launch:** releases are **unsigned (ad-hoc) builds** — this project has no
-> Apple Developer ID, so macOS will say it "cannot verify the developer" on the first
-> open. That is expected, not a defect: go to **System Settings → Privacy & Security**
-> and click **"Open Anyway"**, or run `xattr -dr com.apple.quarantine /Applications/Kestrel.app` once.
-> Verify your download against the **SHA-256 checksums** published with each release.
-> **In-app updates are unaffected** — Kestrel downloads its own updates (no browser
-> quarantine), so every update after the first install is one click, no warnings.
+| Verified Claims You Can Lead With | Guardrails — Never Claim These |
+|---|---|
+| Native **macOS 14+** app for **Apple Silicon (`arm64`), Intel AVX2, and Legacy pre-AVX2 Macs** | Do **not** claim Windows or Linux downloads exist today (tracked on [ROADMAP.md](ROADMAP.md)) |
+| Fixes AMD dGPU corruption & CPU fallback: **~61 t/s** on Qwen3-8B and **~29 t/s** sustained on Qwen3.6-35B MoE (vs 0.6–2.6 t/s / broken stock `llama.cpp` on RX 6700 XT) | Do **not** claim identical tok/s across smaller GPUs; always name hardware (`RX 6700 XT 12 GB`) and quant |
+| **100% local by default:** `127.0.0.1` loopback bind, zero accounts, zero telemetry, file-backed `0600` keys | Do **not** claim remote provider routes are local inference (users can opt in to remote APIs explicitly) |
+| **Sandboxed AI execution:** macOS `sandbox-exec` workspace shell, isolated `WKWebView` CSP JS worker, allowlisted MCP stdio env | Do **not** hide the ad-hoc signing caveat: builds have no paid Apple Developer ID / notarization |
+| **Zero external Swift dependencies**, GPL-3.0 open source, built reproducibly from pinned upstream commits + audited patches | Do **not** advertise experimental features (`Video Studio`, `Dynamic MoE` behind `KESTREL_MOE_UI=1`) as GA without their VRAM/RAM caveats |
 
-> **Older Macs without AVX2 (e.g. Mac Pro 5,1 and other pre-2013 Xeons):** the normal build needs the AVX2 CPU instructions and will crash on launch with "illegal hardware instruction" on those machines. Each release also ships a dedicated **no-AVX2 build** — download the `.dmg` whose name ends in **`-noavx2`**. It updates on its own channel, so once installed it will only ever offer you no-AVX2 builds.
+---
 
-## Requirements
+## Research Deep-Dive: AMD GPUs on Metal
 
-- macOS 14 or later
-- An Intel Mac with an AMD GPU that supports Metal (developed and tuned on an RX 6700 XT 12 GB)
-- 16 GB RAM minimum — 32 GB recommended for 35B-class MoE models
+<details>
+<summary><strong>1. KestrelGEMM (Tiled Prefill Matrix Multiplication on RDNA)</strong></summary>
 
-> **Hackintosh note:** AMD RDNA 2 dGPUs work great with the [NootRX](https://github.com/ChefKissInc/NootRX) kext providing Metal support. Kestrel runs on top of any working Metal setup.
+Stock `llama.cpp` prefill falls back to slow matrix-vector execution on AMD because Metal's `mul_mm` kernel uses `simdgroup_matrix`, which crashes on AMD drivers. **KestrelGEMM** implements tiled packed-half matrix multiplication with double-buffered 8 KiB tiles for dense and MoE expert (`mul_mm_id`) layers on AMD RDNA (`wave32`), leaving Apple Silicon and GCN untouched (`GGML_METAL_MM_MANUAL_DISABLE=1` reverts). On RX 6700 XT (`Qwen3-8B Q4_K_M`), `pp512` rises from `93 → 228 t/s` (initial) to **`764–851 t/s`**, and `Qwen3-Coder-30B-A3B` (`ncmoe 20`) improves `+37%` (`90 → 124 t/s`).
 
-## Good to know
+</details>
 
-Kestrel is **beta** and under active development. It's solid for daily use, but you may still hit rough edges — please report anything you find in [Issues](https://github.com/0xda7/kestrel/issues) (you can export diagnostics from **Settings → Server log**). Two limitations are worth knowing up front:
+<details>
+<summary><strong>2. AMD Flash Attention & TurboQuant KV Compression</strong></summary>
 
-- **External clients (VS Code Copilot, Cline, Continue…):** these send a fixed 15–19k-token prompt (system instructions + tool definitions) with *every* request. On GPUs without Metal Flash Attention that means minutes of prompt processing per cold request, which saturates the GPU and can thermally throttle it. Recent versions mitigate this (single slot with resumable prefill, prompt-cache reuse, inline reasoning) and more is on the way. The built-in chat isn't affected — it only sends your conversation.
-- **Vision cache:** `llama.cpp` does not support saving/restoring slots or cache-reuse while an `mmproj` is loaded. Kestrel disables those features automatically for vision models; normal in-memory prompt caching still works.
-- **Large MoE models on AMD GPUs:** Mixture-of-Experts models that don't fully fit in VRAM (e.g. 26B/35B with `--n-cpu-moe` offload) cross the CPU↔GPU boundary many times per token. This used to slowly starve the AMD driver and stall generation mid-answer, but **0.81.49 fixed it** with a persistent staging buffer (see [Persistent staging](#persistent-staging-flat-sustained-generation) below) — these models now run flat and stable, confirmed on an RX 6700 XT and on a tester's dual-GPU Mac Pro, with no deadlock observed since. A **watchdog** stays in as a safety net, and dense models are still the simplest choice, but large MoE-with-offload is no longer something to avoid.
-- **Vision (image input):** works across the Qwen3-VL family (Qwen3-VL-2B, Qwen3.5-9B, Qwen3.6-14B/35B), Gemma 3 and Gemma 4. Since 0.82.0 the AMD attention kernel covers the vision encoders too (they attend bidirectionally, with no mask, at head dims 64 and 72), so describing an image costs ~250–360 MB of VRAM instead of 3.4–4.7 GB — the fallback path materializes the whole attention matrix. Note that reasoning models (Qwen 3.5/3.6) place the image description in their thinking output, which the in-app chat shows but some external clients may not.
+Any quantized KV cache requires Flash Attention, which on discrete AMD GPUs falls back silently to CPU (`3.9–13.6 t/s`). Kestrel ships a validated AMD Metal Flash Attention kernel (head dims **64, 72, 128, 256, 512**) supporting `f16`, `q8_0`, `q4_0`, and **TurboQuant** (`Turbo3` / `Turbo4`, head dims `128–640` on wave32 and wave64):
+- `Qwen3-8B q8_0` decode (`1k` ctx, RX 6700 XT): `3.9 t/s (CPU) → 30.3 t/s (GPU)` (`pp2048`: `40 → 100 t/s`).
+- `q8_0` keys + `Turbo4` values (`6` bits/channel) holds perplexity within `-0.7% / +0.2% / +0.4%` vs `f16` across Qwen3-4B, Qwen3-8B, and Qwen3.6-35B while cutting KV footprint ~38% below `q8_0`.
 
-## Build from source
+</details>
 
-Prerequisites: Xcode Command Line Tools (`xcode-select --install`), CMake.
+<details>
+<summary><strong>3. Persistent Staging Buffers (Flat Long-Run MoE Generation)</strong></summary>
+
+Without persistent staging, MoE layers crossing CPU↔VRAM allocate thousands of `IOAccelerator` resources per generation (`11,000+` regions captured in `IOAccelResourceCreate`), degrading throughput from `14 → 5.7 t/s` and stalling the GPU driver. Persistent single-buffer staging per device eliminates per-copy resource allocation (`Qwen3.6-35B-A3B` on RX 6700 XT: `pp512` `155.3 ± 7.7 → 179.9 ± 0.2 t/s`, `tg128` `18.2 ± 1.4 → 23.3 ± 0.4 t/s`, flat `~21–22 t/s` over 2,200+ tokens).
+
+</details>
+
+<details>
+<summary><strong>4. AMD GCN / Vega Wave64 Kernels (RX 500, Vega, Radeon VII)</strong></summary>
+
+Pre-RDNA AMD GPUs execute 64-wide wavefronts (`wave64`) and lack simdgroup reductions. Kestrel detects `wave64` automatically at startup (switching Polaris/pre-Vega `gfx803` onto 16-bit aligned reads via `MTLDevice.architecture`, overrideable with `KESTREL_MV_ALIGN=1|0`):
+- **RX 580:** K-quant decode `1.3 t/s (CPU) → ~51 t/s (GPU)`.
+- **Radeon RX Vega 64:** Qwen3-4B Q3_K_M `3.96 → 44 t/s` decode; `pp8k` `295 → 457 t/s`.
+- **Radeon Pro Vega II (Mac Pro 2019):** Qwen3.6-35B-A3B `285 t/s` prompt / `42 t/s` decode.
+
+</details>
+
+<details>
+<summary><strong>5. Dynamic MoE Bounded Expert Cache (Experimental, <code>KESTREL_MOE_UI=1</code>)</strong></summary>
+
+Enabled by setting `KESTREL_MOE_UI=1` in **Settings → Extra arguments** on single-GPU setups with sufficient host RAM headroom (`W + max(0.25×W, 4 GiB)`). Keeps `K` GPU-resident expert cache slots (`A ≤ K ≤ E`) in VRAM via an on-GPU LRU table while holding the full expert bank in wired host RAM. On RX 6700 XT (`Qwen3.6-35B-A3B Q2_K_XL`, `L=40, E=256, A=8`), `Dynamic K8` drops PP VRAM from `~6 GiB → 2.78 GiB` (`~54%` reduction) and lifts `tg128` from `~22–24.5 → 32.44 ± 0.45 t/s`. Disabled automatically if RAM headroom is insufficient.
+
+</details>
+
+---
+
+## Architecture & Build From Source
+
+```text
+Kestrel
+├── Sources/                Swift 6 (StrictConcurrency) KestrelCore + Kestrel + merlin CLIs
+├── Assets/                 App icon, screenshots, bundled rebranded Web UI
+├── patches/                Audited Metal, wave64, MoE cache & template patches
+├── scripts/                Reproducible static engine build, packaging & test scripts
+├── Tests/                  833 deterministic checks (kestrel-checks)
+└── docs/                   Architecture Decision Records (docs/adr/), manuals & benchmarks
+```
+
+**Build Prerequisites:** macOS 14+, Xcode Command Line Tools (`xcode-select --install`), CMake.
 
 ```bash
 git clone https://github.com/0xda7/kestrel
 cd kestrel
-./scripts/build-engines.sh      # clones llama.cpp, applies AMD patches, builds static engines
-./make-app.sh                   # builds the SwiftUI app and packages dist/Kestrel.app
-./scripts/make-dmg.sh           # optional: create an installable DMG (version from the VERSION file)
-./scripts/test.sh               # optional: run the unit tests (needs Xcode for XCTest)
+./scripts/build-engines.sh      # clones pinned llama.cpp/whisper/sd, applies patches, builds static bins
+./scripts/test.sh               # runs the 833-check verification suite
+KESTREL_NO_BUMP=1 ./make-app.sh # builds Swift 6 app and packages dist/Kestrel.app
+./scripts/make-dmg.sh           # creates installable dist/Kestrel-v<VERSION>.dmg
 ```
 
-The AMD patch lives in [`patches/`](patches/) — chunked staging transfers for Metal drivers that cap host-visible allocations (also covering the asynchronous tensor read path that MTP exercises, which previously aborted mid-generation), plus a persistent staging buffer that keeps long generations from slowly drowning the AMD driver (see the [research note](#persistent-staging-flat-sustained-generation)). The other key stability setting (`GGML_METAL_CONCURRENCY_DISABLE`) is already supported upstream and the app sets it automatically.
-
-## Research: AMD GPUs on Metal
-
-### Dynamic MoE: bounded-VRAM expert cache (private experiment)
-
-`--n-cpu-moe` and Kestrel's Dynamic MoE solve the same capacity problem in two different ways. Both keep llama.cpp, GGUF and the normal graph; Dynamic MoE is compiled into the bundled engine but is **off at runtime and hidden from the UI by default** while its model coverage is measured.
-
-The experiment targets systems whose discrete GPU cannot hold the complete MoE model in VRAM, but which have substantial free system RAM. Its goal is to keep only the active expert working set in limited VRAM, use host RAM as the complete expert bank, and approach the normal prompt-processing and generation performance of a more GPU-resident `ncmoe` configuration while consuming materially less VRAM. It does not benefit a model that already fits completely in VRAM, and it trades that VRAM reduction for higher RAM use and PCIe traffic.
-
-The design is an independent llama.cpp/Metal implementation inspired by the publicly documented [FreeToken architecture](https://github.com/FlashML-org/FreeToken) and [paper](https://arxiv.org/abs/2608.16157). Kestrel does not vendor or link the FreeToken runtime or source code. FreeToken is distributed under Apache-2.0; if its source is incorporated in the future, its license, notices and modification requirements must be retained.
-
-> **RAM warning:** Dynamic MoE reduces **VRAM** by keeping the expert pool addressable in host **RAM**, and Metal wires those pages so the system cannot page or compress them. That is why the usable share of installed memory is small: the rule is that the expert pool must fit in a third of physical RAM, which on a 32 GB machine is about 10.7 GiB and admits an 11.44 GiB GGUF but not a 19.45 GiB one. Measured on 32 GB, a 9.6 GiB pool runs flat while 12.7 and 16.9 GiB starve the compositor. If the headroom is unavailable, Automatic mode rejects Dynamic MoE and returns to normal `ncmoe` instead of relying on swap.
-
-#### How to enable it
-
-1. Select the bundled engine and a MoE GGUF.
-2. In **Settings → Extra arguments**, add `KESTREL_MOE_UI=1`.
-3. The private **Dynamic MoE (experimental)** panel appears. Turn it on.
-4. Open **Benchmarks** and press **Optimize dMoE**. Kestrel measures normal execution, learns a complete expert ranking, sweeps K, then tunes prompt prefetch without accepting more than a 3% TG regression at the chosen K.
-5. The resulting **Automatic** profile is activated for the integrated chat. **Manual cache** remains available to vary K and prefetch by hand.
-
-`KESTREL_MOE_UI=1` only reveals the controls. Removing it, turning Dynamic MoE off, selecting a custom engine, or letting Auto reject the configuration returns the same binary to unmodified llama.cpp execution. The feature is not yet used by router or multi-GPU mode.
-
-#### The normal `ncmoe` architecture
-
-Let:
-
-- `L` = transformer/MoE layer count (`*.block_count` in the GGUF);
-- `E` = total experts in each MoE layer (`*.expert_count`);
-- `A` = experts selected per token, or top-k (`*.expert_used_count`);
-- `W` = total GGUF weight bytes;
-- `Wshared` = attention, embeddings and other non-expert weights;
-- `Wexp = max(W - Wshared, 0)` = the complete quantized expert pool;
-- `V` = physical VRAM and `R` = the configured VRAM reserve;
-- `C` and `KV` = compute buffers and KV cache.
-
-Normal llama.cpp places whole expert banks statically. With `N = --n-cpu-moe`, approximately `N/L` of the expert pool is processed from host RAM and the rest remains GPU-resident:
-
-```text
-VRAMncmoe ≈ Wshared + Wexp × (1 - N/L) + C + KV
-RAMncmoe  ≈ Wexp × N/L + host overhead
-```
-
-The first capacity estimate is therefore:
-
-```text
-Bexpert_gpu = max(0, V - R - Wshared - C - KV)
-N ≈ ceil(L × max(0, Wexp - Bexpert_gpu) / Wexp)
-```
-
-Kestrel uses that estimate when a model is selected, then the benchmark's **Find optimum** sweep measures nearby `ncmoe` values because PCIe bandwidth, CPU memory bandwidth, quantization and the driver's real allocations cannot be inferred exactly from the file. Raising `ncmoe` saves VRAM but makes more active experts use the CPU path; lowering it does the reverse. `ncmoe 0` means no MoE layers are deliberately assigned to CPU and is only viable when the complete placement fits.
-
-#### The Dynamic MoE architecture
-
-Dynamic MoE keeps the complete quantized expert bank addressable in RAM, but gives every MoE layer only `K` reusable expert slots in VRAM. A GPU-resident LRU table maps `(layer, expert)` to a slot; selected experts already present execute immediately. Routing and slot IDs stay on the GPU, so decode does not round-trip through the CPU just to make a cache decision.
-
-There are two execution routes. **Direct** maps the stable host expert bank once and preserves the high-performance implementation already validated when that bank fits Metal's practical window. **Split** keeps K fixed experts per layer in private VRAM, stores the remaining quantized rows in RAM, and exposes only a small `ring` of cold rows plus bounded full-bank staging buffers to Metal. This removes the former requirement to wrap a 10–17 GiB expert allocation as one Metal resource and allows oversized Q4 models to run without copying the complete expert pool into VRAM.
-
-The router remains exact in both routes: every GGUF expert is available and the model still selects the same top-A experts for every token. The optimizer records a complete per-layer histogram as `expert:count`; future loads normalize the historical counts to a bounded prior, then add new observations. This means repeated representative use improves the initial resident ranking, short sessions cannot erase the profile, and a changed workload can still overtake stale history. It is cache adaptation, not model training, and performance eventually stabilizes when the routing distribution stabilizes.
-
-K is **per layer**, not a global model count, and its valid interval comes from that model's GGUF:
-
-```text
-A ≤ K ≤ E
-```
-
-This is why K114 is valid for Qwen3.6-35B-A3B (`L=40, E=256, A=8`), but invalid for GPT-OSS 20B (`L=24, E=32, A=4`) and OLMoE (`L=16, E=64, A=8`). The panel now reads those values instead of offering a fixed list. If a saved K114 is applied to GPT-OSS 20B, runtime clamps it to K32; it can never silently request more slots than the tensor actually has.
-
-One slot represents one expert across every MoE layer, so its first-order byte cost is:
-
-```text
-bytes_per_K ≈ Wexp / E
-```
-
-For the UI's conservative VRAM estimate Kestrel uses the same `Wshared ≈ min(W, 1.3 GiB)` split as its ncmoe planner. The widest per-layer bank is estimated from the fused gate/up tensors, and one such bank is reserved for staging plus one for every prefetch slot `P`:
-
-```text
-Wstage ≈ (2/3) × Wexp / L
-Wfixed ≈ Wshared + 512 MiB + (P + 1) × Wstage
-Kbudget = floor((V - R - Wfixed) / (Wexp / E))
-Krecommended = min(E, Kbudget)
-VRAMdynamic(K) ≈ Wfixed + K × (Wexp / E)
-```
-
-The manual control permits every architecturally valid integer from `A` through `E`, while showing a warning above `Krecommended`; that warning is an estimate, not a prohibition, so unusual hardware can still be measured. Before a profile exists, Automatic mode starts conservatively at the smallest useful cache:
-
-```text
-Kauto = A
-```
-
-That is K8 for Qwen3.6/OLMoE and K4 for GPT-OSS 20B—not a hard-coded K8. **Optimize dMoE** then tests model-derived values between A and the estimated VRAM limit, saves the smallest K reaching at least 95% of the normal TG reference when possible, and tunes prefetch 0/1/2/4 for PP. The profile is keyed by GGUF fingerprint and physical GPU, so changing models or GPUs never silently reuses an unrelated ranking. Auto activates the cache only when `A < E`, a discrete single GPU is selected, and physical RAM can hold `W` plus `max(25% of W, 4 GiB)` of headroom; otherwise it falls back before launch to normal `ncmoe` execution.
-
-The memory trade is deliberate:
-
-```text
-RAMdynamic  ≈ W + max(0.25 × W, 4 GiB) headroom
-VRAMdynamic ≈ bounded by K instead of by a fixed number of whole MoE layers
-```
-
-The reference system was the development machine: **RX 6700 XT 12 GB**, Core i5-10400 (6c/12t), 32 GB DDR4 and macOS, running Qwen3.6-35B-A3B Q2_K_XL (11.44 GiB, `L=40`, `E=256`, `A=8`). In the short `pp256`/`tg128` sweep, using the same model and binary for every row:
-
-| Mode | Approx. VRAM during PP | VRAM saved vs `ncmoe 24` | Host RAM footprint | pp256 (t/s) | tg128 (t/s) |
-|---|---:|---:|---:|---:|---:|
-| Dynamic K8, all 40 layers, prefetch 4 | **2.78 GiB** | **~54%** | ~10.5 GiB† | 299.28 ± 1.09 | **32.44 ± 0.45** |
-| 8 complete resident layers + K8 on 32 layers | 4.67 GiB | ~22% | ~10.5 GiB† | 346.56 ± 1.57 | **37.14 ± 0.54** |
-| Normal `ncmoe 24` control | ~6 GiB | baseline | 6.6–6.7 GiB† | **352.98 ± 5.09** | ~22–24.5 |
-
-The K8 configuration therefore saved approximately 54% of VRAM against the roughly 6 GiB `ncmoe 24` control and generated faster, while prompt processing remained the main optimization target. The resident-layer alternative saved approximately 22% of VRAM and recovered about 98.2% of the locally reproduced `ncmoe 24` prompt rate, but exists as an optional higher-VRAM trade-off rather than the minimum-VRAM goal.
-
-K8 does not mean that only 8 of the model's 256 experts exist or that the cache uses half of some fixed capacity. It means **8 reusable VRAM slots per MoE layer**, exactly matching this model's top-8 active experts; all 256 experts per layer remain available from the complete host-RAM bank.
-
-† The `pp256`/`tg128` speeds and VRAM values were captured together in the short sweep. Physical RAM was captured in a separate matched-context audit on the same RX 6700 XT: 10.5 GiB for the complete Dynamic MoE host-bank route and 6.6–6.7 GiB for `ncmoe 24`. Changing K changes the number of VRAM slots, not the complete host bank, so the Dynamic RAM figure is the expected K8-class footprint, but direct K8 RSS was not recorded in that short sweep and is not claimed as an independently measured K8 value. These figures are specific to this model and hardware, not a promise for every MoE.
-
-### Flash Attention (decode)
-
-A recurring limitation on discrete AMD GPUs under Metal is that **Flash Attention** is gated on hardware features these GPUs report as unavailable (`simdgroup matrix multiply`), and the upstream "vec" decode kernel miscompiles on RDNA 2 (it produces garbage even though each SIMD primitive is correct in isolation). The practical consequence: any quantized KV cache **requires** Flash Attention, so on AMD that attention silently falls back to the CPU and generation collapses at longer contexts.
-
-Kestrel ships a from-scratch **AMD attention kernel** (Metal) as a toggle next to the standard Flash Attention setting. It keeps a deliberately simple structure (one `float4` slice of the head per SIMD lane, simdgroups splitting the KV stream, online-softmax merge) that was validated bit-for-bit against a CPU reference. It supports head dims **64, 72, 128, 256 and 512** (72 covers the vision encoders, which are bidirectional and carry no mask) and KV types **f16, q8_0, q4_0** in **any keys/values combination**, so you can compress keys while keeping values at full precision, all on the GPU. The distinction the toggle makes explicit: standard Flash Attention runs on the CPU on AMD GPUs, this kernel runs on the GPU.
-
-The kernel splits the KV stream across as many simdgroups as the threadgroup-memory budget allows (32 for head dim 128, 16 for 256, 8 for 512 — the head dim Gemma 4's global layers use), turning the long serial decode loop into short parallel ones — a win that grows with context depth. On an RX 6700 XT with a quantized KV cache, generation at 4096 tokens of context improves from 19 → 33 t/s on an 8B (+75%) and 26 → 31 t/s on the 9B coder (+17%); at 2048 tokens, +42% and +11%. Prompt processing stays within ~3% and output is bit-for-bit unchanged.
-
-Measured on an RX 6700 XT (decode, `tg`, llama-bench), GPU kernel vs the CPU fallback that quantized KV would otherwise force:
-
-| Model / KV | context | CPU fallback | AMD kernel |
-|---|---:|---:|---:|
-| Qwen3-8B, f16 (head 128) | 1k | 7.1 t/s | **43.4 t/s** |
-| Qwen3-8B, q8_0 (head 128) | 1k | 3.9 t/s | **30.3 t/s** |
-| 9B coder, q8_0 (head 256) | 1k | 13.6 t/s | **30.8 t/s** |
-
-The same kernel handles **prompt processing** too: although it is the "vec" decode kernel rather than the matrix-unit "mm" kernel a fully-equipped GPU would use for prefill, running it on the GPU still crushes the CPU fallback that quantized KV would otherwise force — and, unlike the CPU path, it stays flat with depth:
-
-| KV (8B), prompt processing | pp2048 CPU | pp2048 AMD kernel |
-|---|---:|---:|
-| q8_0 | 40 t/s | **100 t/s** |
-
-It is on by default (a toggle in Settings turns it off). Vulkan/MoltenVK was also evaluated as an alternative backend and did not justify shipping (Metal wins on prompt throughput and matches generation).
-
-### Quantized KV cache: memory vs speed
-
-With the AMD attention kernel running on the GPU, quantizing the KV cache stops being a trap on these cards (it no longer forces attention to the CPU), so it becomes a real lever for fitting long context into limited VRAM. Measured on an RX 6700 XT with **Qwen3-8B (Q4_K_M)**, the hard case — prompt processing *and* generation on top of a 2048-token context (`pp2048 @ d2048`, `tg128 @ d2048`, llama-bench, cooled runs):
-
-| KV type | pp @ depth (t/s) | tg @ depth (t/s) | KV at 32k ctx |
-|---|---:|---:|---:|
-| f16    | 120 | **54** | ~4.6 GiB |
-| q8_0   | **195** | 53 | ~2.4 GiB |
-
-Two things stand out. Prompt processing at depth is *faster* with a quantized cache than with `f16`, because attention reads a smaller KV (less bandwidth). And `q8_0` matches `f16` generation speed while halving the KV footprint — a free win for long context, and you can quantize both keys and values, not just keys.
-
-Below `q8_0` the bundled engine also offers the **TurboQuant** KV types ([Google Research](https://research.google/blog/turboquant-redefining-ai-efficiency-with-extreme-compression/), Turbo3 and Turbo4), which pack the cache further with cooperative GPU writes, cache reuse and context shifts intact; the AMD attention path covers head sizes from 128 through 640 on wave32 and wave64.
-
-**Where you spend the bits matters more than how many.** Perplexity on wikitext, same card, against `f16`:
-
-| keys / values | bits per channel | Qwen3-4B | Qwen3-8B | Qwen3.6-35B MoE |
-|---|---:|---:|---:|---:|
-| `q8_0` / `q8_0` | 8 | −0.1% | +0.0% | +0.0% |
-| **`q8_0` / Turbo4** | **6** | **−0.7%** | **+0.2%** | **+0.4%** |
-| `q8_0` / Turbo3 | 5.5 | +0.5% | +0.6% | +0.8% |
-| Turbo4 / Turbo4 | 4 | +5.7% | +3.5% | +0.3% |
-| Turbo3 / Turbo3 | 3 | +50% | +9.2% | +0.7% |
-
-Quantizing the **keys** is what costs quality on dense models, and the smaller the model the more it costs: at equal budget, `q8_0` keys with Turbo3 values costs 0.5% on a 4B where Turbo3 on both costs 50%. Large MoE models behave the other way round — there the keys barely matter and the values set the floor. So **`q8_0` keys with Turbo4 values** is the setting to reach for: indistinguishable from `f16` at every size measured, a quarter less cache than `q8_0`, and generation within ~3% of it. Settings suggests it for you. Turbo on both is worth it only on large models, where it holds quality at half the bits.
-
-### KestrelGEMM: tiled prefill matmul on AMD
-
-Prompt processing on AMD was stuck on the slow matrix-vector path, because Metal's matrix-unit `mul_mm` kernel uses `simdgroup_matrix`, which AMD GPUs can't run (it crashes). **KestrelGEMM** is a from-scratch tiled matrix-matrix kernel that restores the fast prefill without those cooperative ops. It is auto-selected on AMD RDNA (wave32); Apple Silicon and AMD GCN are unaffected, and it reverts with `GGML_METAL_MM_MANUAL_DISABLE=1`. Output is byte-identical and generation speed is unchanged.
-
-Prompt processing on an RX 6700 XT (Qwen3-8B Q4, pp512, t/s, before → KestrelGEMM):
-
-| | with Flash Attention | without FA (raw matmul) |
-|---|---|---|
-| pp512 | 93 → **228** (2.4×) | 99 → **342** (3.4×) |
-
-For a 1000-token prompt that cuts time-to-first-token from ~10 s to ~4 s.
-
-Later upgrades pushed it further. The kernel does its math in **packed half precision**, which AMD cards execute at twice the rate; its K tiles are double-buffered; and the AMD attention kernel prefills in blocks of 16 tokens that share the stored context instead of each token re-reading all of it. Measured on 0.83.12 on the same card, **pp512 on the 8B reaches 764 t/s** — 8× the pre-KestrelGEMM baseline — so that 1000-token prompt is down to ~1.3 s to first token, and prompt processing stays fast deep into a conversation instead of degrading with context.
-
-That double buffering alternates two 8 KiB threadgroup tiles, so the synchronization that publishes the next tile also lets slower simdgroups finish consuming the current one: an interleaved A/B on Qwen3-8B Q4_K_M averaged **+2.49%**, and the image engine, which shares the path, cut warm SDXL Turbo sampling from 3.10 s to 3.01 s with byte-identical PNGs. Set `GGML_METAL_MM_DOUBLE_BUFFER_DISABLE=1` to keep KestrelGEMM but disable only this. The expert (`mul_mm_id`) path stays single-buffered: it passed 790/790 correctness cases but measured 1.2% slower with the extra threadgroup memory at `--n-cpu-moe 20`.
-
-KestrelGEMM now also covers **Mixture-of-Experts** prefill: the per-expert matmul (`mul_mm_id`) uses the same tiled kernel, so MoE models get the speedup on whatever experts are GPU-resident, not just their dense/attention layers. On a Qwen3-Coder-30B-A3B (Q4_K_M, pp512, RX 6700 XT, `--n-cpu-moe 20`):
-
-| path | pp512 (t/s) |
-|---|---|
-| matrix-vector (no KestrelGEMM) | 90 |
-| dense layers only | 102 (+12%) |
-| dense **+ MoE experts** | **124 (+37%)** |
-
-So the expert matmul adds the larger share (+22% on top of dense) once experts sit on the GPU. That share scales with how many experts fit in VRAM — small when most are offloaded to CPU (the usual case on 12 GB cards), larger on higher-VRAM GPUs. Output stays coherent. *Measured on a single RX 6700 XT; still needs more everyday-use testing across models and VRAM sizes.*
-
-### Persistent staging: flat sustained generation
-
-On discrete GPUs the weights live in private VRAM buffers, so every CPU↔GPU tensor copy used to wrap the caller's host pointer in a fresh `MTLBuffer` — one new kernel graphics resource per copy. Dense models barely notice (one logits read per token), but MoE models with experts on the CPU cross that boundary dozens of times per token, and multi-GPU splits cross it on every layer hand-off. The AMD driver accumulates those resources faster than it retires them, so a long reasoning or vision answer slowly loses speed and can end with the driver wedged — the engine stalls, and on setups where the same GPU drives the display the whole machine appears frozen. Captured live on a stalled process: 11,000+ IOAccelerator regions, stuck inside `IOAccelResourceCreate`.
-
-Since 0.81.49 the engine routes small transfers through one persistent staging buffer per device (blit + memcpy, zero new resources per copy); large one-shot transfers (model load, KV persistence) keep the direct path. Measured on an RX 6700 XT with Qwen3.6-35B-A3B (Q4_K_S, experts on CPU):
-
-| | before | after |
-|---|---:|---:|
-| pp512 | 155.3 ± 7.7 t/s | **179.9 ± 0.2 t/s** |
-| tg128 | 18.2 ± 1.4 t/s | **23.3 ± 0.4 t/s** |
-| sustained reasoning (2200 tokens) | 14 → 5.7 t/s, then a full stall | **~21–22 t/s, flat** |
-
-Dense models gain ~4% and were never at risk (too few copies per token). The prompt-processing gain has the same source: each large batched copy used to pin megabytes of host memory per call. The variance collapse (±7.7 → ±0.2) shows the churn was also where the run-to-run noise came from.
-
-### AMD GCN / Vega cards (RX 500-series, Vega, Radeon VII)
-
-These older AMD GPUs use a 64-wide wavefront ("wave64"), while llama.cpp's Metal kernels assume 32 — that mismatch produced garbage output, and GCN has no simdgroup-matrix or simdgroup-reduction units, so it can't run the stock fast paths at all. Kestrel ships a **custom wave64 GPU path**, turned on automatically when a wave64 card is detected, and it now covers the whole model: weight decode (K-quants including Q2_K/Q3_K, the IQ and MXFP4 types, the Q4_0/Q4_1/Q5_0/Q5_1 legacy quants, the ternary Q1_0/Q2_0, bf16, and Mixture-of-Experts expert math), the reductions (softmax and normalization, plus sums, argmax and the SSM scan that Mamba-style models and speculative decoding need), the Gated Delta Net layers the Qwen3.5/3.6 family is built on, **attention** (the AMD kernel has wave64 variants since 0.81.55, quantized KV included, and since 0.83.10 prompt processing uses the blocked kernel instead of decomposing attention), and the prompt matmul for both dense and expert layers.
-
-The gains landed in three steps. `mul_mm_id` in 0.81.67 took a 35B MoE's prompt speed from 167 to **285 t/s (+70%)** on a Vega II. Then 0.83.9 moved the remaining quant types off the CPU: on a Radeon RX Vega 64, Qwen3 4B Q3_K_M went from **3.96 to 44 t/s** of generation, and gpt-oss 20B reached 18.2 t/s generation / 191 t/s prompt with the experts of 16 layers on the CPU. And 0.83.10 brought long prompts up on the same card, Qwen3 4B from **295 to 457 t/s at 8k of context** and Llama 3.2 1B from 917 to 1553, with identical perplexity.
-
-Two contributed data points frame what to expect. On an **RX 580** a tester measured a K-quant model go from **1.3 t/s (CPU decode) to ~51 t/s (GPU decode)**, coherent. On a **Radeon Pro Vega II** (Mac Pro 2019), Qwen3.6-35B-A3B Q4_K_S with every expert in VRAM runs at **285 t/s prompt / 42 t/s generation**. Recommended on these cards: a K-quant model, Flash Attention left **ON** (not off), and the KV cache at f16 (q8_0 keys cost ~2% here, so it's a fair trade for long context). The GPU path is on by default; `GGML_METAL_WAVE64_DECODE_DISABLE=1` in **Extra arguments** falls back to the CPU, and `KESTREL_W64_PREFILL_DISABLE=1` / `KESTREL_W64_MMID_PREFILL_DISABLE=1` revert the two prompt-matmul routes if you want to compare.
-
-#### Aligned reads on GCN before Vega, and a flag for testers
-
-A weight block of 22, 34, 98, 110 or 210 bytes leaves every other one two bytes short of a word, so reading four of its bytes at once lands off a word boundary. Metal calls that undefined, and the GCN cards before Vega return the bytes of the aligned address instead, which turns a whole model to nonsense. Vega and RDNA happen to return the right bytes, which is why the wide read shipped without anyone noticing. Since 0.87.1 the mat-vec kernels take a pair of 16-bit reads on the cards that need it, chosen once at startup so the other cards keep the single read and the exact code they had.
-
-Which card needs it is read from `MTLDevice.architecture`, the ISA target: `amdgpu_gfx803` is Polaris, `amdgpu_gfx900` and `amdgpu_gfx906` are Vega, and anything below gfx900 gets the aligned path. On macOS 12 and 13 that property does not exist and the card name decides instead, granting the fast path only to the names known to tolerate the wide read, so an unrecognised card stays correct rather than fast. The startup log always says which way it went and why:
-
-```
-ggml_metal: aligned mat-vec reads off by amdgpu_gfx906 (override with KESTREL_MV_ALIGN=1 or =0)
-```
-
-`KESTREL_MV_ALIGN` in **Extra arguments** forces either path on any card, and this is where reports help. If you have a GCN 3 or 4 card and want to know whether it really needs the aligned reads, run the engine check in the **Logs** tab with `KESTREL_MV_ALIGN=0`: a card that needs them fails `MUL_MAT` on `q5_0`, `q6_K` and the other odd-sized types, and a card that does not passes clean and can join the fast list. Expect corrupt output while that flag is set on a card that needs alignment... it is a measurement, not a mode. The same applies in reverse on an unusual Vega-class card with `KESTREL_MV_ALIGN=1`. Either result is worth [an issue](https://github.com/0xda7/kestrel/issues): the fast list can only grow from cards the project does not own.
-
-> The wave64 path is validated on RDNA (wave32) as a byte-exact no-op, so it never affects Apple Silicon or AMD RDNA cards. On real GCN/Vega hardware it is still being validated with testers — if you have one of these cards, [your benchmark and coherence reports](https://github.com/0xda7/kestrel/issues) are exactly what moves it forward.
-
-## Community benchmarks
-
-Contributed by users on their own machines with the built-in benchmark (`pp512` / `tg128`). The cards and models differ per row, so read each one on its own rather than as a ranking:
-
-| GPU | System | Model | Prompt (t/s) | Generation (t/s) |
-|---|---|---|---:|---:|
-| Radeon RX 6950 XT 16 GB | not reported | Qwen3-Coder-30B-A3B Q4_K_M — MoE, `ncmoe 23` | 587.3 | 47.8 |
-| Radeon RX 6950 XT 16 GB | not reported | gemma-4-12B Q4_K_M — dense | 595.7 | 53.4 |
-| Radeon Pro Vega II 32 GB (GCN) | Mac Pro 2019 — Xeon W 12-core, 96 GB | Qwen3.6-35B-A3B Q4_K_S — MoE, all experts in VRAM | 284.7 | 42.1 |
-| Radeon Pro Vega II 32 GB (GCN) | Mac Pro 2019 — Xeon W 12-core, 96 GB | gemma-4-26B-A4B Q4_K_M — MoE | 190.3 | 47.9 |
-| Radeon RX 6900 XT 16 GB | Mac Pro 2019 — Xeon W 16-core, 96 GB DDR4 | Qwen3-4B Q4_K_M — dense | 291.4 | 97.5 |
-| Radeon RX 5600 XT 6 GB | Hackintosh — Core i5-12400F, DDR5 | Qwen3-4B Q4_K_M — dense | 100.0 | 52.1 |
-| Radeon Pro 5500M 8 GB | MacBook Pro 16" 2019 — Core i9-9980HK | Spark-X2.5 1.7B Q8_0 — dense | 1013.9 | 54.9 |
-| Radeon Pro 5500M 8 GB | MacBook Pro 16" 2019 — Core i9-9980HK | Spark-X2.5 4B Q4_K_M — dense | 395.9 | 33.0 |
-
-The Spark-X2.5 rows were measured on the developer machine with `llama-bench` (`pp512`/`tg128`, `-ngl 99`, two repetitions) on engine build `cdc06426e` with the AMD patch series; both models fit the card's 8 GB entirely in VRAM.
-
-Two of these rows carry a lesson. The 30B MoE on the 6950 XT jumped from 36 to 48 t/s once the tester let the app find the right expert offload (`ncmoe` 31 → 23) — that one setting is usually the difference between "fine" and "fast" on a MoE, and the **Find optimum** button in Benchmarks sweeps it for you. And the Vega II is a wave64 card: its 35B prompt speed went 167 → 285 t/s (+70%) in 0.81.67, when the expert matmul finally moved to the tiled GPU path.
-
-Testers with several cards go much bigger: a **122B-A10B** MoE (Q5_K_M) across four W6800X GPUs runs at 226 t/s prompt / 26 t/s generation, and a **235B-A22B** (Q4_K_M) split over five mixed cards (Vega II Duo + W6800/W6800X) generates coherently at ~19.5 t/s.
-
-### Share yours from the app
-
-From 0.82.3 you can publish your numbers straight from **Benchmarks → Share with the community**. It runs the standard workload (`pp512` / `tg128`, three repetitions), shows you a summary plus the exact JSON, and only after you confirm submits it to [northlatchlabs.com/kestrel](https://northlatchlabs.com/kestrel). No GitHub or account is needed... each install signs its own submissions with a key kept in your Keychain, and you can reset that identity anytime. Kestrel sends only the model identity, hardware description, configuration and the measurements... never local paths, account names, or chat content. Community results stay labeled until reproduced, and the project's own verified runs are marked separately. Sharing your numbers in an issue still works too.
-
-## Architecture
-
-```
-Kestrel.app
-├── SwiftUI app (this repo) — UI, server lifecycle, downloads, estimator, benchmarks
-└── Resources/
-    ├── bin/        llama-server + llama-bench + llama-perplexity + the image engine (AMD-patched, static)
-    └── test-ui/    minimal web chat served by llama-server
-```
-
-The app manages `llama-server` as a child process and talks to its OpenAI-compatible API. Hardware detection uses `sysctl` + Metal device enumeration; VRAM telemetry comes from IOKit. Architectural and security decisions are documented in [`docs/adr/`](docs/adr/README.md), [`SECURITY.md`](SECURITY.md), and [`ROADMAP.md`](ROADMAP.md).
-
-## Contributing
-
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please keep in mind the license below.
-
-## License
-
-**GPL-3.0** — see [LICENSE](LICENSE).
-
-Free to use, study, modify and redistribute. Any distributed derivative must remain GPL-3.0 and preserve the copyright notice — the project can never be turned into closed-source commercial software.
-
-## Credits
-
-- [llama.cpp](https://github.com/ggml-org/llama.cpp) (ggml-org) — inference engine
-- [iRon-Llama](https://github.com/Basten7/iRon-Llama-RC1) (Basten7) — Metal-on-AMD research for Intel Macs
-- [Chris Hafey](https://github.com/chafey) — the multi-GPU Mac Pros every split-model measurement runs on, and engine contributions
-- Developed by **Northlatch Labs** ([@Northlatch-Labs-LLC](https://github.com/Northlatch-Labs-LLC))
-
-## Support the project
-
-Kestrel is free and open source, built in the open for the Mac AMD community. If it's useful to you, sponsoring keeps it independent and moving forward.
-
-### 💜 [Become a sponsor](https://github.com/0xda7/kestrel#support-the-project)
-
-Quick and friendly. Every contribution funds continued development. Thank you for being part of this.
-
-Donations help keep the project independent. See the support links above.
+Key project references: [SECURITY.md](SECURITY.md) · [ROADMAP.md](ROADMAP.md) · [docs/adr/](docs/adr/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)
 
 ---
+
+## Good to Know (Current Beta Caveats)
+
+- **IDE clients (`VS Code`, `Cline`, `Continue`):** External extensions send large (`15–19k` token) system/tool prompts per request; cold runs saturate GPUs without Flash Attention, though single-slot resumable prefill, prompt-cache reuse, and inline reasoning mitigate repeat turns.
+- **Vision KV slot persistence:** Upstream `llama.cpp` cannot serialize slot KV state while an `mmproj` projector is loaded; Kestrel disables slot persistence automatically on multimodal sessions.
+- **Diagnostics:** Export redacted logs from **Settings → Server log** and open bug reports in [GitHub Issues](https://github.com/0xda7/kestrel/issues).
+
+---
+
+## License, Credits & Support
+
+**GPL-3.0-or-later** — see [LICENSE](LICENSE). Free to use, study, modify, and redistribute; any distributed derivative must remain GPL-3.0.
+
+- **Inference engines:** [`llama.cpp`](https://github.com/ggml-org/llama.cpp), [`whisper.cpp`](https://github.com/ggml-org/whisper.cpp), [`stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp)
+- **AMD Metal inspiration & hardware testing:** [`iRon-Llama`](https://github.com/Basten7/iRon-Llama-RC1) (Basten7), Chris Hafey (multi-GPU Mac Pro benchmarks)
+- **Maintainer:** Northlatch Labs ([@Northlatch-Labs-LLC](https://github.com/Northlatch-Labs-LLC))
+
+### Support the Project
+
+Kestrel is open source and independent. [Sponsor Kestrel on GitHub](https://github.com/0xda7/kestrel#support-the-project) to help fund hardware validation and multi-platform engineering.
