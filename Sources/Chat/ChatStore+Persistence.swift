@@ -139,10 +139,27 @@ extension ChatStore {
         return max(1, min(requested, window - estimatedPrompt - margin))
     }
 
+    /// Truncates `text` so its UTF-8 encoding fits within `maxBytes` without
+    /// breaking a UTF-8 code point or extended grapheme cluster (e.g. `👍🏿`).
+    nonisolated static func utf8Prefix(_ text: String, maxBytes: Int) -> String {
+        guard maxBytes > 0, !text.isEmpty else { return "" }
+        if text.utf8.count <= maxBytes { return text }
+        var usedBytes = 0
+        var end = text.startIndex
+        while end < text.endIndex {
+            let next = text.index(after: end)
+            let stepBytes = text[end..<next].utf8.count
+            if usedBytes + stepBytes > maxBytes { break }
+            usedBytes += stepBytes
+            end = next
+        }
+        return String(text[..<end])
+    }
+
     /// Compaction prompt that always fits the engine window. When the history
     /// to summarize is itself larger than the window (the summarize request
     /// would be refused like any other), keep the newest messages that fit,
-    /// truncate a lone giant turn to its tail, and report how many leading
+    /// truncate a lone giant turn to fit the window, and report how many leading
     /// messages were dropped — the caller still advances summarizedCount past
     /// them, because a wedge-proof partial summary beats a permanent deadlock.
     nonisolated static func compactionPrompt(summary: String?, messages: [ChatMessage],
@@ -171,9 +188,10 @@ extension ChatStore {
             if used + cost > budget {
                 if kept.isEmpty {
                     // A single turn bigger than the window: summarize its
-                    // visible tail rather than nothing at all.
-                    let charBudget = max(64, Int(Double(budget - used) * ratio))
-                    kept.insert(String(text.prefix(charBudget)) + "\n\n[…]\n\n", at: 0)
+                    // visible prefix within the UTF-8 byte budget without
+                    // splitting multi-scalar Unicode characters (e.g. 👍🏿).
+                    let byteBudget = max(64, Int(Double(max(0, budget - used)) * ratio))
+                    kept.insert(Self.utf8Prefix(text, maxBytes: byteBudget) + "\n\n[…]\n\n", at: 0)
                     firstKept -= 1
                 }
                 break

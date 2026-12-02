@@ -76,7 +76,7 @@ private struct ChatComposerTextEditor: NSViewRepresentable {
         // Assigning the string ends an input method's composition, even with the same value.
         if !textView.hasMarkedText(), textView.string != text {
             textView.string = text
-            textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            textView.setSelectedRange(NSRange(text.endIndex..<text.endIndex, in: text))
         }
         if isFocused.wrappedValue,
            textView.window?.firstResponder !== textView {
