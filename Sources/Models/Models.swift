@@ -206,15 +206,24 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
     let destination: URL
     let fileName: String
 
-    @Published var phase: Phase = .preparing
+    @Published var phase: Phase = .preparing {
+        didSet {
+            guard oldValue != phase else { return }
+            onPhaseChange?(phase)
+        }
+    }
     @Published var progress: Double = 0
     @Published var receivedMB: Double = 0
     @Published var totalMB: Double = 0
 
     var onFinish: (() -> Void)?
+    var onPhaseChange: ((Phase) -> Void)?
+
+    var partialURL: URL { sink.url }
 
     private var expectedSHA256: String?
     private var expectedBytes: Int64?
+    private var didFetchMetadata = false
     private var task: URLSessionDataTask?
     private var requestedOffset: Int64 = 0
     private let sink: DownloadSink
@@ -228,7 +237,8 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
         return nil
     }
 
-    init(remote: URL, destination: URL, sessionConfiguration: URLSessionConfiguration = .default) {
+    init(remote: URL, destination: URL, autoStart: Bool = true,
+         sessionConfiguration: URLSessionConfiguration = .default) {
         self.remote = remote
         self.destination = destination
         // The saved name, which may differ from the remote (e.g. projectors are
@@ -237,15 +247,35 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
         self.sink = DownloadSink(url: destination.appendingPathExtension("download"))
         self.sessionConfiguration = sessionConfiguration
         super.init()
-        Task { await prepare() }
+        let initialBytes = sink.size()
+        self.requestedOffset = initialBytes
+        self.receivedMB = Double(initialBytes) / 1_048_576
+        if autoStart {
+            Task { await prepare() }
+        } else {
+            self.phase = .paused
+            Task { await loadMetadataOnly() }
+        }
+    }
+
+    private func loadMetadataOnly() async {
+        guard !didFetchMetadata else { return }
+        if let meta = await HuggingFaceAPI.fileMetadata(for: remote) {
+            didFetchMetadata = true
+            expectedSHA256 = meta.sha256
+            expectedBytes = meta.sizeBytes
+            if let size = meta.sizeBytes, size > 0 {
+                totalMB = Double(size) / 1_048_576
+                let current = sink.size()
+                receivedMB = Double(current) / 1_048_576
+                progress = min(1, Double(current) / Double(size))
+            }
+        }
     }
 
     /// Fetches integrity metadata, checks disk space, then starts the transfer.
     private func prepare() async {
-        if let meta = await HuggingFaceAPI.fileMetadata(for: remote) {
-            expectedSHA256 = meta.sha256
-            expectedBytes = meta.sizeBytes
-        }
+        await loadMetadataOnly()
 
         if let needed = expectedBytes {
             // volumeAvailableCapacityForImportantUsage is APFS only and reads zero on exFAT or
@@ -292,7 +322,7 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
     }
 
     func pause() {
-        guard phase == .downloading else { return }
+        guard phase == .downloading || phase == .preparing else { return }
         phase = .paused
         task?.cancel()
         if let closeError = sink.close() {
@@ -306,7 +336,16 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
 
     func resume() {
         guard phase == .paused else { return }
-        startTask()
+        if didFetchMetadata {
+            startTask()
+        } else {
+            phase = .preparing
+            Task { await prepare() }
+        }
+    }
+
+    func discardPartialFile() {
+        try? FileManager.default.removeItem(at: sink.url)
     }
 
     func cancel() {
@@ -523,6 +562,15 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
 
 @MainActor
 final class ModelStore: ObservableObject {
+    static let maxConcurrentDownloads = 2
+
+    struct DiscoveredPartialDownload: Equatable {
+        let destination: URL
+        let remote: URL
+        let sizeBytes: Int64
+        let modifiedAt: Date
+    }
+
     @Published var models: [LocalModel] = []
     @Published private(set) var modelGroups: [ModelFamilyGroup] = []
     @Published var downloads: [DownloadItem] = []
@@ -530,9 +578,20 @@ final class ModelStore: ObservableObject {
     private var refreshGeneration = 0
     private var fileIndex: ModelFileIndex?
     private var componentChecks: Set<String> = []
+    private let customDirectory: URL?
+    private let concurrencyLimit: Int
+    private let sessionConfiguration: URLSessionConfiguration
+    private var queuedDestinations: Set<URL> = []
 
-    /// Start the scan at launch without blocking the first frame.
-    init() {
+    /// Start the scan at launch without blocking the first frame, and restore
+    /// interrupted `.download` partials so restarts never strand unfinished models.
+    init(directoryOverride: URL? = nil,
+         restoreInterrupted: Bool = true,
+         maxConcurrentDownloads: Int = ModelStore.maxConcurrentDownloads,
+         sessionConfiguration: URLSessionConfiguration = .default) {
+        self.customDirectory = directoryOverride
+        self.concurrencyLimit = max(1, maxConcurrentDownloads)
+        self.sessionConfiguration = sessionConfiguration
         // Keep Base selected for existing installs.
         if UserDefaults.standard.object(forKey: SettingsKeys.whisperModel) == nil {
             let legacy = whisperDirectory.appendingPathComponent("ggml-base.bin")
@@ -541,6 +600,9 @@ final class ModelStore: ObservableObject {
             }
         }
         refresh()
+        if restoreInterrupted {
+            restoreInterruptedDownloads(autoResume: true)
+        }
     }
 
     /// The fixed default location, used when the user hasn't picked a custom folder.
@@ -559,6 +621,7 @@ final class ModelStore: ObservableObject {
     /// Where models are scanned, downloaded and deleted. Defaults to `~/models`,
     /// overridable from Settings (persisted in `SettingsKeys.modelsDir`).
     var directory: URL {
+        if let customDirectory { return customDirectory }
         let custom = UserDefaults.standard.string(forKey: SettingsKeys.modelsDir) ?? ""
         return custom.isEmpty ? Self.defaultDirectory : URL(fileURLWithPath: custom, isDirectory: true)
     }
@@ -598,11 +661,11 @@ final class ModelStore: ObservableObject {
             AppLog.downloads.error("\(notice, privacy: .public)")
         }
         let destination = model.url(in: dir)
-        guard !FileManager.default.fileExists(atPath: destination.path),
-              !downloads.contains(where: { $0.destination == destination && $0.error == nil }) else { return }
-        let item = DownloadItem(remote: remote, destination: destination)
-        item.onFinish = { [weak self] in self?.objectWillChange.send() }
-        downloads.append(item)
+        guard !FileManager.default.fileExists(atPath: destination.path) else { return }
+        Self.recordSource(model.downloadURL, forFile: destination.lastPathComponent)
+        enqueueDownload(remote: remote, destination: destination) { [weak self] in
+            self?.objectWillChange.send()
+        }
     }
 
     func whisperDownload(_ model: WhisperModel? = nil) -> DownloadItem? {
@@ -644,11 +707,11 @@ final class ModelStore: ObservableObject {
                 reason: error.localizedDescription)
             AppLog.downloads.error("\(notice, privacy: .public)")
         }
-        guard !whisperVADInstalled,
-              !downloads.contains(where: { $0.destination == whisperVADURL && $0.error == nil }) else { return }
-        let item = DownloadItem(remote: remote, destination: whisperVADURL)
-        item.onFinish = { [weak self] in self?.objectWillChange.send() }
-        downloads.append(item)
+        guard !whisperVADInstalled else { return }
+        Self.recordSource(WhisperVADModel.downloadURL, forFile: whisperVADURL.lastPathComponent)
+        enqueueDownload(remote: remote, destination: whisperVADURL) { [weak self] in
+            self?.objectWillChange.send()
+        }
     }
 
     func whisperVADDownload() -> DownloadItem? {
@@ -699,10 +762,10 @@ final class ModelStore: ObservableObject {
                     reason: error.localizedDescription)
                 AppLog.downloads.error("\(notice, privacy: .public)")
             }
-            guard !downloads.contains(where: { $0.destination == dest && $0.error == nil }) else { return }
-            let item = DownloadItem(remote: remote, destination: dest)
-            item.onFinish = { [weak self] in self?.refresh() }
-            downloads.append(item)
+            Self.recordSource(urlString, forFile: fileName)
+            self.enqueueDownload(remote: remote, destination: dest) { [weak self] in
+                self?.refresh()
+            }
         }
     }
 
@@ -805,15 +868,220 @@ final class ModelStore: ObservableObject {
               remote.scheme?.hasPrefix("http") == true else { return }
         let fileName = preferredName ?? remote.lastPathComponent
         let dest = directory.appendingPathComponent(fileName)
-        let item = DownloadItem(remote: remote, destination: dest)
-        item.onFinish = { [weak self] in self?.refresh() }
-        downloads.append(item)
         Self.recordSource(urlString, forFile: fileName)
+        enqueueDownload(remote: remote, destination: dest) { [weak self] in
+            self?.refresh()
+        }
         // Vision models ship a separate projector (mmproj). When downloading the
         // model, fetch its sibling mmproj too so vision works without manual steps.
         if fetchVisionProjector && !fileName.lowercased().contains("mmproj") {
             Task { await autoFetchProjector(for: remote) }
         }
+    }
+
+    // MARK: - Restart recovery & bounded queue
+
+    nonisolated static func resolveSourceURL(forFileName name: String, storedSource: String? = nil) -> URL? {
+        let candidate: String? = storedSource
+            ?? WhisperModel.catalog.first(where: { $0.fileName == name })?.downloadURL
+            ?? (name == "ggml-silero-v6.2.0.bin" ? WhisperVADModel.downloadURL : nil)
+        guard let raw = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let url = URL(string: raw),
+              url.scheme?.hasPrefix("http") == true else { return nil }
+        return url
+    }
+
+    /// Scans `root`, `imagen/`, and `whisper/` for interrupted `*.download`
+    /// partials whose finished target file does not yet exist, deduplicating by
+    /// basename (keeping the largest partial) and ordering newest-modified first.
+    nonisolated static func discoverPartialDownloads(in root: URL,
+                                                   sourceLookup: (String) -> String?) -> [DiscoveredPartialDownload] {
+        let fm = FileManager.default
+        let dirs = [
+            root,
+            root.appendingPathComponent("imagen", isDirectory: true),
+            root.appendingPathComponent("whisper", isDirectory: true),
+        ]
+        var bestByName: [String: DiscoveredPartialDownload] = [:]
+        for dir in dirs {
+            guard let items = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for file in items where file.lastPathComponent.hasSuffix(".download") {
+                let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey])
+                guard values?.isRegularFile == true else { continue }
+                let dest = file.deletingPathExtension()
+                guard !fm.fileExists(atPath: dest.path) else { continue }
+                let fileName = dest.lastPathComponent
+                guard let remote = resolveSourceURL(forFileName: fileName, storedSource: sourceLookup(fileName)) else {
+                    continue
+                }
+                let entry = DiscoveredPartialDownload(
+                    destination: dest,
+                    remote: remote,
+                    sizeBytes: Int64(values?.fileSize ?? 0),
+                    modifiedAt: values?.contentModificationDate ?? .distantPast
+                )
+                if let existing = bestByName[fileName] {
+                    if entry.sizeBytes > existing.sizeBytes {
+                        bestByName[fileName] = entry
+                    }
+                } else {
+                    bestByName[fileName] = entry
+                }
+            }
+        }
+        return bestByName.values.sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
+    func restoreInterruptedDownloads(autoResume: Bool = true) {
+        let discovered = Self.discoverPartialDownloads(in: directory, sourceLookup: { Self.source(forFile: $0) })
+        guard !discovered.isEmpty else { return }
+        for entry in discovered {
+            guard !downloads.contains(where: { $0.destination.standardizedFileURL == entry.destination.standardizedFileURL && $0.error == nil }) else {
+                continue
+            }
+            let item = DownloadItem(
+                remote: entry.remote,
+                destination: entry.destination,
+                autoStart: false,
+                sessionConfiguration: sessionConfiguration
+            )
+            let isSubfolder = entry.destination.deletingLastPathComponent().standardizedFileURL != directory.standardizedFileURL
+            wireDownloadCallbacks(for: item) { [weak self] in
+                if isSubfolder {
+                    self?.objectWillChange.send()
+                } else {
+                    self?.refresh()
+                }
+            }
+            downloads.append(item)
+            if autoResume {
+                queuedDestinations.insert(entry.destination.standardizedFileURL)
+            }
+        }
+        pumpDownloadQueue()
+    }
+
+    private func enqueueDownload(remote: URL, destination: URL, onFinish: @escaping () -> Void) {
+        let key = destination.standardizedFileURL
+        if let existing = downloads.first(where: { $0.destination.standardizedFileURL == key && !$0.finished }) {
+            if case .failed = existing.phase {
+                downloads.removeAll { $0.id == existing.id }
+            } else {
+                if existing.phase == .paused {
+                    queuedDestinations.insert(key)
+                    pumpDownloadQueue()
+                }
+                return
+            }
+        }
+        let item = DownloadItem(
+            remote: remote,
+            destination: destination,
+            autoStart: false,
+            sessionConfiguration: sessionConfiguration
+        )
+        wireDownloadCallbacks(for: item, onFinish: onFinish)
+        downloads.append(item)
+        queuedDestinations.insert(key)
+        pumpDownloadQueue()
+    }
+
+    private func wireDownloadCallbacks(for item: DownloadItem, onFinish: @escaping () -> Void) {
+        item.onFinish = { [weak self] in
+            onFinish()
+            self?.pumpDownloadQueue()
+        }
+        item.onPhaseChange = { [weak self] phase in
+            guard let self else { return }
+            if phase != .paused {
+                self.queuedDestinations.remove(item.destination.standardizedFileURL)
+            }
+            self.pumpDownloadQueue()
+        }
+    }
+
+    var activeDownloadCount: Int {
+        downloads.filter {
+            switch $0.phase {
+            case .preparing, .downloading, .verifying:
+                return true
+            case .paused, .finished, .failed:
+                return false
+            }
+        }.count
+    }
+
+    var queuedDownloadCount: Int {
+        downloads.filter { $0.phase == .paused && queuedDestinations.contains($0.destination.standardizedFileURL) }.count
+    }
+
+    var resumableDownloadCount: Int {
+        downloads.filter { $0.phase == .paused }.count
+    }
+
+    func isQueued(_ item: DownloadItem) -> Bool {
+        item.phase == .paused && queuedDestinations.contains(item.destination.standardizedFileURL)
+    }
+
+    func pumpDownloadQueue() {
+        var active = activeDownloadCount
+        guard active < concurrencyLimit else { return }
+        for item in downloads where item.phase == .paused {
+            let key = item.destination.standardizedFileURL
+            guard queuedDestinations.contains(key) else { continue }
+            queuedDestinations.remove(key)
+            item.resume()
+            active += 1
+            if active >= concurrencyLimit { break }
+        }
+    }
+
+    func resumeDownload(_ item: DownloadItem) {
+        guard item.phase == .paused else { return }
+        let key = item.destination.standardizedFileURL
+        if activeDownloadCount < concurrencyLimit {
+            queuedDestinations.remove(key)
+            item.resume()
+        } else {
+            queuedDestinations.insert(key)
+            objectWillChange.send()
+        }
+    }
+
+    func pauseDownload(_ item: DownloadItem) {
+        queuedDestinations.remove(item.destination.standardizedFileURL)
+        item.pause()
+        pumpDownloadQueue()
+    }
+
+    func resumeAllDownloads() {
+        for item in downloads where item.phase == .paused {
+            queuedDestinations.insert(item.destination.standardizedFileURL)
+        }
+        pumpDownloadQueue()
+        objectWillChange.send()
+    }
+
+    func pauseAllDownloads() {
+        queuedDestinations.removeAll()
+        for item in downloads where item.phase == .downloading || item.phase == .preparing {
+            item.pause()
+        }
+        objectWillChange.send()
+    }
+
+    func cancelDownload(_ item: DownloadItem, deletePartial: Bool = true) {
+        queuedDestinations.remove(item.destination.standardizedFileURL)
+        item.cancel()
+        if deletePartial {
+            item.discardPartialFile()
+        }
+        downloads.removeAll { $0.id == item.id }
+        pumpDownloadQueue()
     }
 
     /// If `modelURL` points at a Hugging Face GGUF whose repo also contains an

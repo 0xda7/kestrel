@@ -281,6 +281,131 @@ final class ModelScanSurfacingTests: CheckCase {
             "Could not look up a vision projector in the ggml-org/vision repo; no projector will be auto-paired: offline",
             "the projector lookup failure must name the repo and the no-pairing outcome")
     }
+
+    // MARK: - Interrupted .download discovery & bounded queue
+
+    func testDiscoverPartialDownloadsOrdersNewestFirstSkipsCompletedAndDeduplicates() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-partials-\(UUID().uuidString)", isDirectory: true)
+        let imagen = root.appendingPathComponent("imagen", isDirectory: true)
+        let whisper = root.appendingPathComponent("whisper", isDirectory: true)
+        try FileManager.default.createDirectory(at: imagen, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: whisper, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Already completed file alongside its stale .download must be skipped.
+        let completed = root.appendingPathComponent("done.gguf")
+        let stalePartial = root.appendingPathComponent("done.gguf.download")
+        try Data("done".utf8).write(to: completed)
+        try Data("part".utf8).write(to: stalePartial)
+
+        // Older smaller duplicate in root vs newer larger canonical copy in imagen/.
+        let rootDup = root.appendingPathComponent("shared.safetensors.download")
+        let imagenCopy = imagen.appendingPathComponent("shared.safetensors.download")
+        try Data(repeating: 1, count: 100).write(to: rootDup)
+        try Data(repeating: 2, count: 400).write(to: imagenCopy)
+
+        // Newer model partial + whisper partial (resolved via WhisperModel.catalog without modelSource).
+        let newerModel = root.appendingPathComponent("newer.gguf.download")
+        let whisperPart = whisper.appendingPathComponent("ggml-large-v3-turbo.bin.download")
+        try Data(repeating: 3, count: 250).write(to: whisperPart)
+        try Data(repeating: 4, count: 300).write(to: newerModel)
+
+        let olderDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let midDate = Date(timeIntervalSince1970: 1_700_000_100)
+        let newerDate = Date(timeIntervalSince1970: 1_700_000_200)
+        try FileManager.default.setAttributes([.modificationDate: olderDate], ofItemAtPath: imagenCopy.path)
+        try FileManager.default.setAttributes([.modificationDate: midDate], ofItemAtPath: whisperPart.path)
+        try FileManager.default.setAttributes([.modificationDate: newerDate], ofItemAtPath: newerModel.path)
+
+        let sources: [String: String] = [
+            "done.gguf": "https://huggingface.co/test/repo/resolve/main/done.gguf",
+            "shared.safetensors": "https://huggingface.co/test/repo/resolve/main/shared.safetensors",
+            "newer.gguf": "https://huggingface.co/test/repo/resolve/main/newer.gguf",
+        ]
+        let discovered = ModelStore.discoverPartialDownloads(in: root) { sources[$0] }
+        XCTAssertEqual(discovered.map { $0.destination.lastPathComponent },
+                       ["newer.gguf", "ggml-large-v3-turbo.bin", "shared.safetensors"])
+        XCTAssertEqual(discovered.last?.destination.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent("shared.safetensors").path,
+                       imagen.resolvingSymlinksInPath().appendingPathComponent("shared.safetensors").path)
+        XCTAssertEqual(discovered.last?.sizeBytes, 400)
+    }
+
+    func testResolveSourceURLFallsBackToWhisperCatalogAndVAD() {
+        XCTAssertEqual(
+            ModelStore.resolveSourceURL(forFileName: "ggml-large-v3-turbo.bin")?.absoluteString,
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin")
+        XCTAssertEqual(
+            ModelStore.resolveSourceURL(forFileName: "ggml-silero-v6.2.0.bin")?.absoluteString,
+            WhisperVADModel.downloadURL)
+        XCTAssertEqual(
+            ModelStore.resolveSourceURL(forFileName: "custom.gguf",
+                                        storedSource: "https://huggingface.co/a/b/resolve/main/custom.gguf")?.absoluteString,
+            "https://huggingface.co/a/b/resolve/main/custom.gguf")
+        XCTAssertNil(ModelStore.resolveSourceURL(forFileName: "unknown-orphan.gguf", storedSource: nil))
+    }
+
+    @MainActor
+    func testModelStoreRestoresAndQueuesPartialsWithinConcurrencyLimit() async throws {
+        final class QueueTestURLProtocol: URLProtocol, @unchecked Sendable {
+            static let payload = Data((0..<4096).map { UInt8($0 % 251) })
+            override class func canInit(with request: URLRequest) -> Bool {
+                request.url?.host == "queue.test"
+            }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                let range = request.value(forHTTPHeaderField: "Range")
+                let offset = range.flatMap { Int($0.dropFirst("bytes=".count).dropLast()) } ?? 0
+                let body = offset < Self.payload.count ? Self.payload.suffix(from: offset) : Data()
+                let status = offset > 0 ? 206 : 200
+                var headers = ["Content-Length": String(body.count)]
+                if offset > 0 {
+                    headers["Content-Range"] = "bytes \(offset)-\(Self.payload.count - 1)/\(Self.payload.count)"
+                }
+                let resp = HTTPURLResponse(url: request.url!, statusCode: status,
+                                           httpVersion: "HTTP/1.1", headerFields: headers)!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: body)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-queue-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let aDest = root.appendingPathComponent("a.gguf")
+        let bDest = root.appendingPathComponent("b.gguf")
+        try QueueTestURLProtocol.payload.prefix(1024).write(to: aDest.appendingPathExtension("download"))
+        try QueueTestURLProtocol.payload.prefix(2048).write(to: bDest.appendingPathExtension("download"))
+        ModelStore.recordSource("https://queue.test/a.gguf", forFile: "a.gguf")
+        ModelStore.recordSource("https://queue.test/b.gguf", forFile: "b.gguf")
+        defer {
+            var map = SettingsNumericCoercion.dictionary(SettingsKeys.modelSource) as? [String: String] ?? [:]
+            map["a.gguf"] = nil
+            map["b.gguf"] = nil
+            UserDefaults.standard.set(map, forKey: SettingsKeys.modelSource)
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [QueueTestURLProtocol.self]
+        let store = ModelStore(directoryOverride: root,
+                               restoreInterrupted: true,
+                               maxConcurrentDownloads: 1,
+                               sessionConfiguration: cfg)
+        XCTAssertEqual(store.downloads.count, 2)
+        XCTAssertLessThanOrEqual(store.activeDownloadCount, 1)
+
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline && !store.downloads.allSatisfy(\.finished) {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertTrue(store.downloads.allSatisfy(\.finished), "bounded queue should complete every restored partial")
+        XCTAssertEqual(try Data(contentsOf: aDest), QueueTestURLProtocol.payload)
+        XCTAssertEqual(try Data(contentsOf: bDest), QueueTestURLProtocol.payload)
+    }
 }
 
 // MARK: - Generated registration (port from XCTest)
@@ -297,6 +422,9 @@ extension ModelScanSurfacingTests {
             .init(name: "testHealthyShardLayoutKeepsItsExactTotalSize") { try $0.testHealthyShardLayoutKeepsItsExactTotalSize() },
             .init(name: "testModelSizeFailureNoticeNamesTheFileAndTheZero") { $0.testModelSizeFailureNoticeNamesTheFileAndTheZero() },
             .init(name: "testProjectorLookupFailureNoticeNamesTheRepoAndTheSkip") { $0.testProjectorLookupFailureNoticeNamesTheRepoAndTheSkip() },
+            .init(name: "testDiscoverPartialDownloadsOrdersNewestFirstSkipsCompletedAndDeduplicates") { try $0.testDiscoverPartialDownloadsOrdersNewestFirstSkipsCompletedAndDeduplicates() },
+            .init(name: "testResolveSourceURLFallsBackToWhisperCatalogAndVAD") { $0.testResolveSourceURLFallsBackToWhisperCatalogAndVAD() },
+            .init(name: "testModelStoreRestoresAndQueuesPartialsWithinConcurrencyLimit") { try await $0.testModelStoreRestoresAndQueuesPartialsWithinConcurrencyLimit() },
             .init(name: "testScanSkipNoticeNamesTheSkippedPath") { $0.testScanSkipNoticeNamesTheSkippedPath() },
             .init(name: "testShardScanFailureNoticeNamesTheDirectoryAndTheReason") { $0.testShardScanFailureNoticeNamesTheDirectoryAndTheReason() },
             .init(name: "testShardSizeFailureNoticeNamesTheShardAndTheReason") { $0.testShardSizeFailureNoticeNamesTheShardAndTheReason() },

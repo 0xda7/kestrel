@@ -408,16 +408,16 @@ struct InlineDownloadProgress: View {
                         .font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary)
                 }
                 Button {
-                    item.phase == .paused ? item.resume() : item.pause()
+                    item.phase == .paused ? models.resumeDownload(item) : models.pauseDownload(item)
                 } label: {
                     Image(systemName: item.phase == .paused ? "play.circle" : "pause.circle")
                 }
                 .buttonStyle(.borderless)
                 .iconHelp(item.phase == .paused ? loc.t("Reanudar", "Resume") : loc.t("Pausar", "Pause"))
-                Button { item.cancel() } label: { Label(loc.t("Quitar", "Clear"), systemImage: "xmark.circle") }
+                Button { models.cancelDownload(item) } label: { Label(loc.t("Quitar", "Clear"), systemImage: "xmark.circle") }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
-                    .iconHelp(loc.t("Cancelar", "Cancel"))
+                    .iconHelp(loc.t("Cancelar y borrar parcial", "Cancel and delete partial"))
             }
         case .finished:
             Label(loc.t("Listo", "Done"), systemImage: "checkmark.seal.fill")

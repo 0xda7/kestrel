@@ -994,15 +994,43 @@ private struct MyModelsTab: View {
             }
 
             if !models.downloads.isEmpty {
-                SectionHeader(icon: "arrow.down.circle", title: loc.t("Descargas", "Downloads"), subtitle: nil)
+                let active = models.activeDownloadCount
+                let queued = models.queuedDownloadCount
+                let paused = max(0, models.resumableDownloadCount - queued)
+                let summary = [
+                    active > 0 ? loc.t("\(active) activas", "\(active) active") : nil,
+                    queued > 0 ? loc.t("\(queued) en cola", "\(queued) queued") : nil,
+                    paused > 0 ? loc.t("\(paused) en pausa", "\(paused) paused") : nil,
+                ].compactMap { $0 }.joined(separator: " · ")
+                SectionHeader(icon: "arrow.down.circle",
+                              title: loc.t("Descargas", "Downloads"),
+                              subtitle: summary.isEmpty ? nil : summary)
+                HStack(spacing: 8) {
+                    if models.resumableDownloadCount > 0 {
+                        Button(loc.t("Reanudar todas", "Resume all"), systemImage: "play.circle") {
+                            models.resumeAllDownloads()
+                        }
+                        .glassButton(prominent: true)
+                        .controlSize(.small)
+                    }
+                    if active > 0 || queued > 0 {
+                        Button(loc.t("Pausar todas", "Pause all"), systemImage: "pause.circle") {
+                            models.pauseAllDownloads()
+                        }
+                        .glassButton()
+                        .controlSize(.small)
+                    }
+                    if models.downloads.contains(where: { $0.finished || $0.error != nil }) {
+                        Button(loc.t("Limpiar terminadas", "Clear finished"), systemImage: "checkmark.circle") {
+                            models.clearFinishedDownloads()
+                        }
+                        .glassButton()
+                        .controlSize(.small)
+                    }
+                }
                 VStack(spacing: 8) {
                     ForEach(models.downloads) { DownloadRow(item: $0) }
                 }
-                Button(loc.t("Limpiar terminadas", "Clear finished"), systemImage: "checkmark.circle") {
-                    models.clearFinishedDownloads()
-                }
-                .glassButton()
-                .controlSize(.small)
             }
 
             if !models.models.isEmpty {
@@ -1293,23 +1321,31 @@ struct DownloadRow: View {
                     .controlSize(.small)
                     .help(loc.t("Reintentar la descarga desde cero.", "Retry the download from scratch."))
                 case .downloading, .paused:
-                    Text(String(format: "%.0f / %.0f MB", item.receivedMB, item.totalMB))
-                        .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                    let sizeLabel = item.totalMB > 0
+                        ? String(format: "%.0f / %.0f MB", item.receivedMB, item.totalMB)
+                        : String(format: "%.0f MB", item.receivedMB)
+                    if models.isQueued(item) {
+                        Text(loc.t("En cola · \(sizeLabel)", "Queued · \(sizeLabel)"))
+                            .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                    } else {
+                        Text(sizeLabel)
+                            .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                    }
                     if item.phase == .paused {
-                        Button { item.resume() } label: { Label(loc.t("Reanudar", "Resume"), systemImage: "play.circle") }
+                        Button { models.resumeDownload(item) } label: { Label(loc.t("Reanudar", "Resume"), systemImage: "play.circle") }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.borderless)
                             .iconHelp(loc.t("Reanudar", "Resume"))
                     } else {
-                        Button { item.pause() } label: { Label(loc.t("Pausar", "Pause"), systemImage: "pause.circle") }
+                        Button { models.pauseDownload(item) } label: { Label(loc.t("Pausar", "Pause"), systemImage: "pause.circle") }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.borderless)
                             .iconHelp(loc.t("Pausar (reanudable)", "Pause (resumable)"))
                     }
-                    Button { item.cancel() } label: { Label(loc.t("Cancelar", "Cancel"), systemImage: "xmark.circle") }
+                    Button { models.cancelDownload(item) } label: { Label(loc.t("Cancelar", "Cancel"), systemImage: "xmark.circle") }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
-                        .iconHelp(loc.t("Cancelar", "Cancel"))
+                        .iconHelp(loc.t("Cancelar y borrar parcial", "Cancel and delete partial"))
                 }
             }
             if item.phase == .downloading || item.phase == .paused {
