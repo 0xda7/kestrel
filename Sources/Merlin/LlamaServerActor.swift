@@ -666,7 +666,17 @@ final class MerlinActorSession: @unchecked Sendable {
     /// the session without the caller holding a mutable copy of the actor.
     func appendAssistantWithToolCalls(content: String, toolCalls: [[String: Any]]) {
         var message: [String: Any] = ["role": "assistant", "content": content]
-        if !toolCalls.isEmpty { message["tool_calls"] = toolCalls }
+        if !toolCalls.isEmpty {
+            let safeCalls: [[String: Any]] = toolCalls.map { call in
+                guard var fn = call["function"] as? [String: Any],
+                      let rawArgs = fn["arguments"] as? String else { return call }
+                fn["arguments"] = ChatToolsService.wireSafeArgumentsJSON(from: rawArgs)
+                var copy = call
+                copy["function"] = fn
+                return copy
+            }
+            message["tool_calls"] = safeCalls
+        }
         append(message)
     }
 

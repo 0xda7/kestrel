@@ -221,7 +221,13 @@ extension ChatStore {
                 self?.advanceToolPermissions(conversation: request.conversationID)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.completeToolCall(request, result: error.localizedDescription, state: .failed)
+                let errorText: String
+                if case ChatToolsError.invalidResponse = error {
+                    errorText = "Tool call arguments could not be parsed as JSON (likely truncated by Max Tokens or unescaped characters). Retry with concise valid JSON arguments, or raise Max Tokens in Chat Settings."
+                } else {
+                    errorText = error.localizedDescription
+                }
+                self?.completeToolCall(request, result: errorText, state: .failed)
                 self?.advanceToolPermissions(conversation: request.conversationID)
             }
         }

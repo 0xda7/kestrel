@@ -184,7 +184,7 @@ extension ChatStore {
                 }
                 if snap.done { break }   // finish() publishes the final transcript
                 self?.live.update(reasoning: snap.reasoning, visible: snap.visible, speed: snap.speed)
-                let prefilling = snap.reasoning.isEmpty && snap.visible.isEmpty
+                let prefilling = snap.reasoning.isEmpty && snap.visible.isEmpty && !snap.hasToolCall
                 self?.live.setPrefillProgress(prefilling ? snap.progress : nil)
                 self?.noteStreamActivity(generatedToken: !prefilling)
                 let n = snap.visible.count
@@ -253,7 +253,8 @@ extension ChatStore {
                 }
                 let (inline, clean) = Self.splitInlineChannelThought(accumulator.visible)
                 buffer.write(reasoning: accumulator.reasoning + inline,
-                             visible: clean, speed: speed)
+                             visible: clean, speed: speed,
+                             hasToolCall: !accumulator.toolCalls.isEmpty)
             }
 
             func drain(_ bytes: URLSession.AsyncBytes) async throws -> Bool {
@@ -262,7 +263,7 @@ extension ChatStore {
                     bytesReceived += line.utf8.count + 1
                     guard let event = try accumulator.consume(line) else { continue }
                     if let progress = event.progress { buffer.writeProgress(progress) }
-                    if event.receivedContent {
+                    if event.receivedContent || event.receivedToolCall {
                         let now = Date()
                         if tFirst == nil { tFirst = now }
                         nTokens += 1
@@ -439,6 +440,9 @@ extension ChatStore {
                 if shouldSendToolsOnWire, !toolDefinitions.isEmpty {
                     body["tools"] = toolDefinitions
                     body["tool_choice"] = "auto"
+                    // Grammar-enforced one-call-per-turn for local engines (qwen3-coder/
+                    // Nemotron/LFM/Gemma4): prevents runaway speculative 20-call bursts.
+                    if !remote { body["parallel_tool_calls"] = false }
                     if grammarConstrained,
                        let format = ToolTurnEnvelope.responseFormat(definitions: toolDefinitions) {
                         body["response_format"] = format
@@ -1002,13 +1006,13 @@ extension ChatStore {
                     let payload: [[String: Any]] = calls.map { call in
                         ["id": call.serverID ?? call.id.uuidString,
                          "type": "function",
-                         "function": ["name": call.name, "arguments": call.arguments]]
+                         "function": ["name": call.name,
+                                      "arguments": ChatToolsService.wireSafeArgumentsJSON(from: call.arguments)]]
                     }
                     return ["role": "assistant", "content": text, "tool_calls": payload]
                 }
                 let callLines = calls.map { call -> String in
-                    let args = call.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let normalizedArgs = args.isEmpty ? "{}" : args
+                    let normalizedArgs = ChatToolsService.wireSafeArgumentsJSON(from: call.arguments)
                     let nameData = try? JSONSerialization.data(withJSONObject: [call.name])
                     let encodedName = nameData.flatMap { String(data: $0, encoding: .utf8) }
                         .map { String($0.dropFirst().dropLast()) } ?? "\"\(call.name)\""
@@ -1159,6 +1163,9 @@ extension ChatStore {
         // and a missing ffmpeg/ffprobe on video; name both, not just video.
         if message.contains("bad_function_call") {
             return "The request failed. With tools enabled this is usually the file or conversation exceeding the context: raise it in Settings or use a smaller file. If you attached a video, make sure ffmpeg and ffprobe are available."
+        }
+        if message.lowercased().contains("failed to parse tool call arguments as json") {
+            return "The model wrote malformed or truncated JSON inside a tool call (often from hitting Max Tokens mid-call). Raise Max Tokens in Chat Settings or start a fresh turn with smaller edits."
         }
         return "HTTP \(status): \(message.prefix(600))"
     }

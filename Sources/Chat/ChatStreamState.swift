@@ -107,14 +107,16 @@ final class StreamBuffer: @unchecked Sendable {
     private var visible = ""
     private var speed: Double?
     private var progress: Double?
+    private var hasToolCall = false
     private var dirty = false
     private var done = false
 
-    func write(reasoning: String, visible: String, speed: Double?) {
+    func write(reasoning: String, visible: String, speed: Double?, hasToolCall: Bool = false) {
         lock.lock()
         self.reasoning = reasoning
         self.visible = visible
         if let speed { self.speed = speed }
+        if hasToolCall { self.hasToolCall = true }
         dirty = true
         lock.unlock()
     }
@@ -129,11 +131,11 @@ final class StreamBuffer: @unchecked Sendable {
 
     /// The latest snapshot if it changed since the last take (or the stream
     /// ended); nil when there is nothing new to render.
-    func take() -> (reasoning: String, visible: String, speed: Double?, progress: Double?, done: Bool)? {
+    func take() -> (reasoning: String, visible: String, speed: Double?, progress: Double?, hasToolCall: Bool, done: Bool)? {
         lock.lock(); defer { lock.unlock() }
         guard dirty else { return nil }
         dirty = false
-        return (reasoning, visible, speed, progress, done)
+        return (reasoning, visible, speed, progress, hasToolCall, done)
     }
 }
 

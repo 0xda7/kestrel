@@ -376,6 +376,32 @@ enum ChatToolsService {
         return String(decoding: trimmed, as: UTF8.self)
     }
 
+    /// Guarantees `function.arguments` re-entering conversation history on the
+    /// wire is a valid JSON object (`{...}`). `llama.cpp`'s
+    /// `func_args_not_string` runs `json::parse` on every historical tool call
+    /// and throws HTTP 500 if any earlier turn left truncated or malformed JSON
+    /// (such as cutting off mid-call at `max_tokens`).
+    static func wireSafeArgumentsJSON(from rawArguments: String) -> String {
+        let trimmed = rawArguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "{}" }
+        // Re-serialize even when JSONSerialization parses directly: Apple's
+        // JSONSerialization accepts trailing commas (`{"a":1,}`) that
+        // nlohmann::json::parse inside llama.cpp rejects with HTTP 500.
+        if let data = trimmed.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let canonical = try? JSONSerialization.data(withJSONObject: parsed, options: [.sortedKeys]) {
+            return String(decoding: canonical, as: UTF8.self)
+        }
+        if let repaired = repairedJSONObject(from: trimmed) {
+            return repaired
+        }
+        let wrapped: [String: Any] = ["_malformed_arguments": trimmed]
+        if let data = try? JSONSerialization.data(withJSONObject: wrapped, options: [.sortedKeys]) {
+            return String(decoding: data, as: UTF8.self)
+        }
+        return "{}"
+    }
+
     private static func relaxedParse(_ text: String) -> [String: Any]? {
         // First: strip trailing commas with a string-aware, index-based scan.
         var out = ""

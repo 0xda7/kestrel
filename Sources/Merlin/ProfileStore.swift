@@ -82,6 +82,12 @@ public struct MerlinModelProfile: Equatable, Sendable {
             minCompletionTokens: sparkReasoningFloor,
             templateNotes: "Rung 1 nativeTools with spark-class think headroom for <think> blocks."
         ),
+        "nemotron": MerlinModelProfile(
+            family: "nemotron",
+            toolCallMode: .nativeTools,
+            minCompletionTokens: sparkReasoningFloor,
+            templateNotes: "Rung 1 nativeTools (qwen3-coder XML parser in llama.cpp) with think headroom for reasoning turns."
+        ),
         "llama-3": MerlinModelProfile(
             family: "llama-3",
             toolCallMode: .nativeTools,
@@ -249,6 +255,7 @@ public final class MerlinProfileStore: @unchecked Sendable {
             ("gemma-3", "gemma-3"),
             ("gemma3", "gemma-3"),
             ("lfm2.5", "lfm2.5"),
+            ("nemotron", "nemotron"),
             ("qwen-3", "qwen3"),
             ("qwen3", "qwen3"),
             ("glm-4", "glm-4"),

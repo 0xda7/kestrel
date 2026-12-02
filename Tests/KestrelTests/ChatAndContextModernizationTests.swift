@@ -295,6 +295,61 @@ final class ChatAndContextModernizationTests: CheckCase {
         store.noteStreamActivity(generatedToken: true)
         XCTAssertTrue(store.sawFirstToken)
     }
+
+    func testStreamBufferToolCallsAdvanceWatchdogOutOfPrefillState() throws {
+        let buffer = StreamBuffer()
+        buffer.writeProgress(0.5)
+        let prefillSnap = try XCTUnwrap(buffer.take())
+        XCTAssertFalse(prefillSnap.hasToolCall)
+
+        // Direct tool_call streaming with empty visible/reasoning text must still flag hasToolCall
+        // so pump() marks sawFirstToken and keeps refreshing lastStreamActivity.
+        buffer.write(reasoning: "", visible: "", speed: nil, hasToolCall: true)
+        let toolSnap = try XCTUnwrap(buffer.take())
+        XCTAssertTrue(toolSnap.hasToolCall)
+    }
+
+    func testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500() throws {
+        // Valid JSON passes through, trailing comma repairs cleanly, and truncated JSON wraps safely.
+        XCTAssertEqual(ChatToolsService.wireSafeArgumentsJSON(from: "   "), "{}")
+        XCTAssertEqual(ChatToolsService.wireSafeArgumentsJSON(from: "{\"a\":1}"), "{\"a\":1}")
+        XCTAssertEqual(ChatToolsService.wireSafeArgumentsJSON(from: "{\"a\":1,}"), "{\"a\":1}")
+
+        let truncated = "{\"path\":\"/Users/admin/openGym/.gitkeep\",\"start_line\":1,\"end_line\":1"
+        let wrapped = ChatToolsService.wireSafeArgumentsJSON(from: truncated)
+        let wrappedData = try XCTUnwrap(wrapped.data(using: .utf8))
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: wrappedData) as? [String: Any])
+        XCTAssertEqual(parsed["_malformed_arguments"] as? String, truncated)
+
+        let badCall = ChatToolCall(serverID: "call_trunc", name: "read_file", arguments: truncated, state: .failed)
+        let openAIHistory = ChatStore.requestHistory(
+            system: "",
+            summary: nil,
+            messages: [
+                ChatMessage(role: "user", content: "Check files"),
+                ChatMessage(role: "assistant", content: "", toolCalls: [badCall]),
+                ChatMessage(role: "tool", content: "parse failed", toolCallID: "call_trunc"),
+            ],
+            from: 0,
+            supportsToolRole: true
+        )
+        let wireCalls = try XCTUnwrap(openAIHistory[1]["tool_calls"] as? [[String: Any]])
+        let wireFn = try XCTUnwrap(wireCalls.first?["function"] as? [String: Any])
+        let wireArgs = try XCTUnwrap(wireFn["arguments"] as? String)
+        let wireObj = try JSONSerialization.jsonObject(with: try XCTUnwrap(wireArgs.data(using: .utf8))) as? [String: Any]
+        XCTAssertEqual(wireObj?["_malformed_arguments"] as? String, truncated)
+    }
+
+    func testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor() {
+        XCTAssertEqual(
+            MerlinProfileStore.detectFamily(modelName: "Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf"),
+            "nemotron"
+        )
+        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf")
+        XCTAssertEqual(profile.family, "nemotron")
+        XCTAssertEqual(profile.toolCallMode, .nativeTools)
+        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -311,5 +366,8 @@ extension ChatAndContextModernizationTests {
             .init(name: "testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText") { $0.testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText() },
             .init(name: "testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl") { $0.testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl() },
             .init(name: "testWatchdogPrefillProgressKeepsPrefillTimeoutUntilFirstToken") { $0.testWatchdogPrefillProgressKeepsPrefillTimeoutUntilFirstToken() },
+            .init(name: "testStreamBufferToolCallsAdvanceWatchdogOutOfPrefillState") { try $0.testStreamBufferToolCallsAdvanceWatchdogOutOfPrefillState() },
+            .init(name: "testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500") { try $0.testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500() },
+            .init(name: "testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
         ])
 }
