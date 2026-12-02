@@ -3,6 +3,28 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.4] - 2026-12-02
+
+Tool-calling stability and Nemotron coding-agent fixes for sustained multi-turn tool execution.
+
+### Fixed
+
+- **Tool-call streaming watchdog starvation (`ChatStore+Streaming`, `StreamBuffer`)**:
+  streaming `delta["tool_calls"]` chunks now mark generation active (`hasToolCall`),
+  update `tFirst`/token timing, and refresh `lastStreamActivity` so multi-step tool
+  calls lasting past 30 s never trip the stall watchdog mid-JSON.
+- **Runaway parallel tool bursts (`ChatStore+Streaming`)**:
+  pass `parallel_tool_calls: false` on local tool-enabled `llama-server` requests
+  so `qwen3-coder`/Nemotron, LFM, and Gemma 4 grammars enforce one tool call per turn.
+- **Malformed/truncated `tool_calls` JSON replay (`ChatToolsService.wireSafeArgumentsJSON`, `LlamaServerActor`)**:
+  canonicalize or wrap unparseable historical `function.arguments` before sending
+  conversation history back to `llama-server`, preventing permanent HTTP 500
+  `Failed to parse tool call arguments as JSON` failures, and surface clearer
+  model-actionable JSON errors in `ChatStore+Tools` / `describeServerError`.
+- **Nemotron Merlin profile (`MerlinProfileStore`)**:
+  detect `nemotron` explicitly as `.nativeTools` with `sparkReasoningFloor` (`768`)
+  reasoning headroom (`840 checks, 0 failures`).
+
 ## [0.93.3] - 2026-12-02
 
 Security hardening patch eliminating OpenSSL CLI argument taint and passphrase exposure in the LAN TLS proxy.
