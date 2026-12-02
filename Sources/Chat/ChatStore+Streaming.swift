@@ -186,7 +186,7 @@ extension ChatStore {
                 self?.live.update(reasoning: snap.reasoning, visible: snap.visible, speed: snap.speed)
                 let prefilling = snap.reasoning.isEmpty && snap.visible.isEmpty
                 self?.live.setPrefillProgress(prefilling ? snap.progress : nil)
-                self?.noteStreamActivity()
+                self?.noteStreamActivity(generatedToken: !prefilling)
                 let n = snap.visible.count
                 let ms = n > 12000 ? 600 : n > 6000 ? 350 : n > 2500 ? 180 : 80
                 try? await Task.sleep(for: .milliseconds(ms))
@@ -891,11 +891,19 @@ extension ChatStore {
 
     // MARK: stall watchdog
 
-    /// Called from the stream whenever a token reaches the UI; resets the
-    /// inactivity timer and marks that generation (not prefill) has begun.
-    func noteStreamActivity() {
+    nonisolated static func watchdogTimeoutSeconds(sawFirstToken: Bool) -> TimeInterval {
+        sawFirstToken ? 30 : 180
+    }
+
+    /// Refreshes the stall watchdog timer. Only flips `sawFirstToken` once
+    /// actual generated tokens (visible or reasoning) arrive so slow prompt
+    /// prefills retain the full 180 s prefill window instead of collapsing to
+    /// the 30 s inter-token limit on the first `prompt_progress` event.
+    func noteStreamActivity(generatedToken: Bool = true) {
         lastStreamActivity = Date()
-        sawFirstToken = true
+        if generatedToken {
+            sawFirstToken = true
+        }
     }
 
     func startWatchdog(port: Int) {
@@ -907,7 +915,7 @@ extension ChatStore {
                 try? await Task.sleep(for: .seconds(5))
                 guard let self, !Task.isCancelled, self.generating else { return }
                 let idle = Date().timeIntervalSince(self.lastStreamActivity)
-                let limit: TimeInterval = self.sawFirstToken ? 30 : 180
+                let limit = Self.watchdogTimeoutSeconds(sawFirstToken: self.sawFirstToken)
                 if idle > limit {
                     // A remote provider stall must not stop the local engine.
                     if self.activeStreamRemote {

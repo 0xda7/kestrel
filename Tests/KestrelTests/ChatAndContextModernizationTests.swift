@@ -219,13 +219,39 @@ final class ChatAndContextModernizationTests: CheckCase {
     }
 
     func testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl() {
-        // 6.6 GB Gemma 4 12B on 8 GB VRAM with 1 GB reserve + KV + compute + projector: must clamp < 48 layers.
-        let safe12B = ServerSettings.solveSafeNgl(
+        // 6.66 GB Gemma 4 12B on an 8 GB internal GPU (~0.24 GB KV + 0.16 GB proj + 0.5 GB compute = 7.56 GB <= 8 GB)
+        // preserves full offload (99) unless strictPrivateVRAM is enabled (eGPU / private buffers).
+        let safe12BInternal = ServerSettings.solveSafeNgl(
             requestedNgl: 99, totalLayers: 48,
-            vramGB: 8.0, reserveGB: 1.0, weightsGB: 6.6, projectorGB: 0.16,
-            kvPerToken: 100_000, ctx: 32768, ubatch: 512, isMoE: false, ncmoe: 0)
-        XCTAssertLessThan(safe12B, 48)
-        XCTAssertGreaterThan(safe12B, 0)
+            vramGB: 8.0, reserveGB: 1.0, weightsGB: 6.66, projectorGB: 0.16,
+            kvPerToken: 7_864, ctx: 32768, ubatch: 512, isMoE: false, ncmoe: 0,
+            strictPrivateVRAM: false)
+        XCTAssertEqual(safe12BInternal, 99)
+
+        let safe12BStrict = ServerSettings.solveSafeNgl(
+            requestedNgl: 99, totalLayers: 48,
+            vramGB: 8.0, reserveGB: 1.0, weightsGB: 6.66, projectorGB: 0.16,
+            kvPerToken: 7_864, ctx: 32768, ubatch: 512, isMoE: false, ncmoe: 0,
+            strictPrivateVRAM: true)
+        XCTAssertLessThan(safe12BStrict, 48)
+        XCTAssertGreaterThan(safe12BStrict, 0)
+
+        // Genuinely oversized dense models (14B 8.5 GB, 27B 16 GB) on an 8 GB internal GPU clamp safely.
+        let safe14B = ServerSettings.solveSafeNgl(
+            requestedNgl: 99, totalLayers: 48,
+            vramGB: 8.0, reserveGB: 1.0, weightsGB: 8.5, projectorGB: 0.0,
+            kvPerToken: 16_384, ctx: 16384, ubatch: 512, isMoE: false, ncmoe: 0,
+            strictPrivateVRAM: false)
+        XCTAssertLessThan(safe14B, 48)
+        XCTAssertGreaterThan(safe14B, 0)
+
+        let safe27B = ServerSettings.solveSafeNgl(
+            requestedNgl: 99, totalLayers: 62,
+            vramGB: 8.0, reserveGB: 1.0, weightsGB: 16.0, projectorGB: 0.0,
+            kvPerToken: 32_768, ctx: 8192, ubatch: 512, isMoE: false, ncmoe: 0,
+            strictPrivateVRAM: false)
+        XCTAssertLessThan(safe27B, 62)
+        XCTAssertGreaterThan(safe27B, 0)
 
         // 2.3 GB Gemma 3 4B fits comfortably inside 8 GB VRAM -> preserves 99.
         let safe4B = ServerSettings.solveSafeNgl(
@@ -244,6 +270,31 @@ final class ChatAndContextModernizationTests: CheckCase {
             weightsGB: 6.6, projectorGB: 0, kvPerToken: 65_536, ctx: 8192, ubatch: 512,
             isMoE: false, ncmoe: 0), 24)
     }
+
+    @MainActor
+    func testWatchdogPrefillProgressKeepsPrefillTimeoutUntilFirstToken() {
+        XCTAssertEqual(ChatStore.watchdogTimeoutSeconds(sawFirstToken: false), 180)
+        XCTAssertEqual(ChatStore.watchdogTimeoutSeconds(sawFirstToken: true), 30)
+
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-watchdog-\(UUID().uuidString)", isDirectory: true)
+        let previous = ChatStore.storeDirectoryOverride
+        ChatStore.storeDirectoryOverride = scratch
+        defer {
+            ChatStore.storeDirectoryOverride = previous
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        let store = ChatStore()
+        store.sawFirstToken = false
+
+        // Prompt-prefill progress ticks refresh activity without collapsing the 180s prefill window to 30s.
+        store.noteStreamActivity(generatedToken: false)
+        XCTAssertFalse(store.sawFirstToken)
+
+        // First actual generated/reasoning token switches the watchdog to the 30s inter-token window.
+        store.noteStreamActivity(generatedToken: true)
+        XCTAssertTrue(store.sawFirstToken)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -259,5 +310,6 @@ extension ChatAndContextModernizationTests {
             .init(name: "testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole") { $0.testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole() },
             .init(name: "testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText") { $0.testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText() },
             .init(name: "testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl") { $0.testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl() },
+            .init(name: "testWatchdogPrefillProgressKeepsPrefillTimeoutUntilFirstToken") { $0.testWatchdogPrefillProgressKeepsPrefillTimeoutUntilFirstToken() },
         ])
 }

@@ -755,20 +755,25 @@ struct ServerSettings {
 
     /// Computes a VRAM-safe GPU layer count when full offload (`requestedNgl >= 99`)
     /// is requested on a dense model (or MoE with `ncmoe == 0`) whose weights +
-    /// KV + compute + projector + reserve exceed available GPU VRAM. Explicit
-    /// partial values (`requestedNgl < 99`) and models that fit are preserved.
+    /// KV + compute + projector exceed available GPU VRAM (`strictPrivateVRAM`
+    /// additionally reserves `reserveGB` before permitting full offload, matching
+    /// eGPU / private-VRAM-buffer mode). Explicit partial values (`requestedNgl < 99`)
+    /// and models that fit are preserved.
     nonisolated static func solveSafeNgl(requestedNgl: Int, totalLayers: Int,
                                          vramGB: Double, reserveGB: Double,
                                          weightsGB: Double, projectorGB: Double,
                                          kvPerToken: Double, ctx: Int, ubatch: Int,
-                                         isMoE: Bool, ncmoe: Int) -> Int {
+                                         isMoE: Bool, ncmoe: Int,
+                                         strictPrivateVRAM: Bool = false) -> Int {
         guard requestedNgl >= 99, totalLayers > 0, vramGB > 0, weightsGB > 0,
               !(isMoE && ncmoe > 0) else { return requestedNgl }
         let kvGB = kvPerToken > 0 ? (kvPerToken * Double(ctx) / 1_073_741_824) : 0
-        let overheadGB = 0.9 + ubatchComputeBufferGB(ubatch) + projectorGB + kvGB
-        let availableForWeightsGB = vramGB - reserveGB - overheadGB
-        guard weightsGB > availableForWeightsGB else { return requestedNgl }
-        let ratio = max(0.0, availableForWeightsGB / weightsGB)
+        let computeGB = 0.5 * Double(max(512, ubatch)) / 512.0
+        let runtimeOverheadGB = computeGB + projectorGB + kvGB
+        let fitBudgetGB = strictPrivateVRAM ? (vramGB - reserveGB) : vramGB
+        guard weightsGB + runtimeOverheadGB > fitBudgetGB else { return requestedNgl }
+        let availableForWeightsGB = max(0.0, vramGB - reserveGB - runtimeOverheadGB)
+        let ratio = availableForWeightsGB / weightsGB
         return max(0, min(totalLayers, Int(floor(Double(totalLayers) * ratio))))
     }
 
@@ -791,6 +796,7 @@ struct ServerSettings {
         let kv = effectiveCacheTypes
         let kvPerToken = ModelSpec.kvBytesPerToken(atPath: modelPath) * Self.kvScale(k: kv.k, v: kv.v)
         let reserveTotalGB = Double(vramReserveMB * max(1, gpus.count)) / 1024
+        let strictPrivateVRAM = forcePrivateBuffers || gpus.contains(where: \.isExternal)
         return Self.solveSafeNgl(
             requestedNgl: ngl,
             totalLayers: totalLayers,
@@ -802,7 +808,8 @@ struct ServerSettings {
             ctx: resolvedCtx,
             ubatch: effectiveUbatch ?? Self.engineDefaultUbatch,
             isMoE: Self.modelIsMoE(at: modelPath),
-            ncmoe: ncmoe
+            ncmoe: ncmoe,
+            strictPrivateVRAM: strictPrivateVRAM
         )
     }
 
