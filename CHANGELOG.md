@@ -3,6 +3,34 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.92.0] - 2026-12-02
+
+Durable reliability, memory-safety, sandboxing, and UX hardening release.
+
+### Fixed
+
+- **VRAM Safe-Fit GPU offload guardrail (`ServerSettings.solveSafeNgl`, `effectiveNgl`)**:
+  automatically bounds `-ngl` when full offload (`ngl >= 99`) on a dense model
+  (or un-offloaded MoE) plus KV cache, compute buffers, projector, and VRAM
+  reserve would exceed discrete GPU memory, preventing GPU/WindowServer resets
+  and surfacing `(auto-fit from ...)` in the server startup banner.
+- **Mixed quote-state JSON repair (`ChatToolsService.relaxedParse`)**: tracked
+  opening `"` vs `'` string delimiters separately so apostrophes inside
+  double-quoted arguments (e.g., `"don't"`) pass through uncorrupted while
+  single-quoted JSON objects still normalize safely.
+- **Preemptive mid-flight cancellation & fail-closed sandboxing in Merlin
+  (`MerlinShell`, `MerlinKernel`, `LlamaServerActor`, `MerlinChatService`)**:
+  clicking Stop now cancels both the turn gate and the detached kernel `Task`,
+  aborting active `URLSession` requests and terminating running shell process
+  groups immediately (`SIGTERM` -> `SIGKILL`); `MerlinShell.Configuration` adds
+  opt-in `requireOSConfinement` to refuse uncontained execution when macOS
+  seatbelt is unavailable.
+- **Settings completeness & dead-code cleanup (`SettingsKeys`, `ChatNative`,
+  `ToolRegistry`, `README.md`)**: registered `chatAgentEngine` in
+  `SettingsKeys` and `resettableOptionKeys`, removed the disabled `if false`
+  UI block in `ChatNative`, updated stale `MerlinJS` comments, and aligned
+  `README.md` with the shipped Merlin + LocalTLSProxy architecture.
+
 ## [0.91.2] - 2026-12-02
 
 Comprehensive fix for Chat and Agentic tool-calling across Gemma 4, Gemma 3,
