@@ -1,0 +1,13 @@
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- Kestrel AI Engine app icon — machined K with ignition joint -->
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="#1d1712"/>
+  <rect x="22" y="22" width="468" height="468" rx="98" fill="none" stroke="#f2e9da" stroke-opacity="0.10" stroke-width="2"/>
+  <!-- K stem -->
+  <rect x="150" y="126" width="62" height="260" rx="6" fill="#f2e9da"/>
+  <!-- upper arm -->
+  <polygon points="200,230 332,126 382,126 270,276" fill="#f2e9da"/>
+  <!-- lower arm -->
+  <polygon points="200,282 332,386 382,386 270,236" fill="#f2e9da"/>
+  <!-- ignition joint: the one accent -->
+  <rect x="201" y="225" width="62" height="62" rx="6" transform="rotate(45 232 256)" fill="#c8561e"/>
+</svg>

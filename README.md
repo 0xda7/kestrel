@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="Assets/kestrel-logo.svg" alt="Kestrel AI Engine" width="460">
+
 # Kestrel
 
 **High-speed local AI for macOS — built for Intel Macs with AMD GPUs and Apple Silicon.**
