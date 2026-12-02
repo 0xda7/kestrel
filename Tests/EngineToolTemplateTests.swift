@@ -153,6 +153,32 @@ final class EngineToolTemplateTests: CheckCase {
             dir.appendingPathComponent("missing.gguf").path))
     }
 
+    func testModernNativeToolFamiliesAreRecognizedAndThinkingSwitchesGated() {
+        // Gemma 4 specialized template
+        let gemma4 = "{%- if enable_thinking -%}<|think|>{%- endif -%}{%- if tools -%}<|tool>declaration:foo<tool|>{%- endif -%}{%- if message.get('tool_calls') -%}<|tool_call>call:foo{}<tool_call|>{%- endif -%}"
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: gemma4))
+        XCTAssertTrue(EngineToolTemplate.supportsThinkingTemplate(template: gemma4))
+        XCTAssertFalse(EngineToolTemplate.usesSlashNoThinkSwitch(template: gemma4))
+
+        // Qwen3-Coder / Ministral / GPT-OSS / DeepSeek V3.2 / Kimi K2 / Llama 3
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: "<tool_call><function=foo><parameter=bar>1</parameter></function></tool_call>"))
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: "[SYSTEM_PROMPT]...[/SYSTEM_PROMPT][TOOL_CALLS][ARGS]{}[/TOOL_CALLS]"))
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: "<|channel|>analysis<|message|>..."))
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: "{% set dsml_token = '<|DSML|>' %}{{ function_calls }}"))
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: "<|tool_calls_section_begin|><|tool_call_begin|>"))
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: "<|python_tag|>"))
+
+        // Gemma 3 prose template: not native tools, not thinking, no /no_think switch.
+        let gemma3 = "{{ bos_token }}{%- if (message['role'] == 'user') != (loop.index0 % 2 == 0) -%}{{ raise_exception(\"Conversation roles must alternate\") }}{%- endif -%}"
+        XCTAssertFalse(EngineToolTemplate.speaksNativeToolCalls(template: gemma3))
+        XCTAssertFalse(EngineToolTemplate.supportsThinkingTemplate(template: gemma3))
+        XCTAssertFalse(EngineToolTemplate.usesSlashNoThinkSwitch(template: gemma3))
+
+        // Explicit /no_think or bare <think> templates do allow /no_think switch.
+        XCTAssertTrue(EngineToolTemplate.usesSlashNoThinkSwitch(template: "{% if '/no_think' in content %}{% endif %}{% if enable_thinking %}<think>{% endif %}"))
+        XCTAssertTrue(EngineToolTemplate.usesSlashNoThinkSwitch(template: "{{ message['content'] }}<think>"))
+    }
+
     func testAgentToolsLaunchCarriesDerivedTemplateFile() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -247,5 +273,6 @@ extension EngineToolTemplateTests {
             .init(name: "testAgentToolsLaunchCarriesDerivedTemplateFile") { try $0.testAgentToolsLaunchCarriesDerivedTemplateFile() },
             .init(name: "testNativeToolCallSyntaxDetection") { $0.testNativeToolCallSyntaxDetection() },
             .init(name: "testActiveModelNativeToolCallsFollowsTheGGUF") { try $0.testActiveModelNativeToolCallsFollowsTheGGUF() },
+            .init(name: "testModernNativeToolFamiliesAreRecognizedAndThinkingSwitchesGated") { $0.testModernNativeToolFamiliesAreRecognizedAndThinkingSwitchesGated() },
         ])
 }

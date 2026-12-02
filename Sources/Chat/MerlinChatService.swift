@@ -665,6 +665,8 @@ struct MerlinChatContextModifier: ViewModifier {
     }
 
     private var draftGoal: String? {
+        let liveText = chat.activeDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !liveText.isEmpty { return liveText }
         guard let text = chat.current?.draft?.text else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
@@ -724,7 +726,7 @@ struct MerlinChatContextModifier: ViewModifier {
                 Button {
                     runAsMerlinTask()
                 } label: {
-                    Text(loc.t("Ejecutar borrador", "Run Draft"))
+                    Text(loc.t("Ejecutar Merlin", "Run Merlin Task"))
                         .font(.system(size: 11, weight: .medium))
                 }
                 .buttonStyle(.borderless)
@@ -735,15 +737,15 @@ struct MerlinChatContextModifier: ViewModifier {
         .padding(.vertical, 5)
         .glassSurface(in: Capsule())
         .help(loc.t(
-            "Ejecuta el borrador actual en el entorno aislado y verificado de Merlin.",
-            "Run the current composer draft in Merlin's sandboxed, verified agent loop."
+            "Intro envía un mensaje de chat normal. Este botón ejecuta el texto actual en el agente verificado de Merlin con su propio espacio de trabajo.",
+            "Return sends a normal chat message. This button runs the current prompt in Merlin's verified, sandboxed workspace agent loop."
         ))
     }
 
     private func runAsMerlinTask() {
         guard canRunMerlin, let goal = draftGoal else { return }
         if let id = chat.currentID {
-            chat.updateDraft(conversationID: id, text: "", attachments: [], imageURIs: [])
+            chat.clearActiveDraft(for: id)
         }
         let port = port
         let modelPath = modelPath

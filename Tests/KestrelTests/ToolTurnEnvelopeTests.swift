@@ -187,6 +187,19 @@ final class ToolTurnEnvelopeTests: CheckCase {
         XCTAssertNil(ToolTurnEnvelope.unwrap(text: "", toolNames: offeredTools))
         XCTAssertNil(ToolTurnEnvelope.unwrap(text: "[1, 2, 3]", toolNames: offeredTools))
     }
+
+    func testNonToolRoleTemplatesSkipEnvelopeInAutoModeAndHaveSystemPromptContract() {
+        XCTAssertFalse(ToolTurnEnvelope.shouldConstrain(
+            remote: false, engineKind: "bundled", toolCount: 3,
+            nativeToolCalls: false, mode: "auto", supportsToolRole: false),
+                       "templates without tool roles (like Gemma 3) default to unconstrained rescue")
+        XCTAssertTrue(ToolTurnEnvelope.shouldConstrain(
+            remote: false, engineKind: "bundled", toolCount: 3,
+            nativeToolCalls: false, mode: "on", supportsToolRole: false),
+                      "explicit mode 'on' still forces envelope even on non-tool templates")
+        XCTAssertTrue(ToolTurnEnvelope.systemPromptInstruction.contains("\"reply\""))
+        XCTAssertTrue(ToolTurnEnvelope.systemPromptInstruction.contains("\"name\""))
+    }
 }
 
 // MARK: - Generated registration (port from XCTest)
@@ -202,6 +215,7 @@ extension ToolTurnEnvelopeTests {
             .init(name: "testUnwrapNameBranchBecomesAPendingCall") { try $0.testUnwrapNameBranchBecomesAPendingCall() },
             .init(name: "testUnwrapReplyBranchBecomesDisplayedText") { try $0.testUnwrapReplyBranchBecomesDisplayedText() },
             .init(name: "testUnwrapReturnsNilForNonEnvelopes") { $0.testUnwrapReturnsNilForNonEnvelopes() },
+            .init(name: "testNonToolRoleTemplatesSkipEnvelopeInAutoModeAndHaveSystemPromptContract") { $0.testNonToolRoleTemplatesSkipEnvelopeInAutoModeAndHaveSystemPromptContract() },
         ]
     )
 }

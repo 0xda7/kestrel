@@ -69,17 +69,88 @@ enum EngineToolTemplate {
     }
 
     /// True when the template speaks a tool-call syntax the bundled engine
-    /// drives with its own specialized grammar (the LFM2 family's
-    /// `<|tool_call_start|>`/`<|tool_call_end|>`, markers or not). The
-    /// engine turns any `response_format json_schema` into a
-    /// whole-completion grammar that OVERRIDES those handlers — verified
-    /// 2026-10-23 against LFM2.5-8B on port 8081: with the C1 envelope
-    /// riding the turn the model looped inside `<|channel>thought` and never
-    /// emitted the call, while the same request without the envelope
-    /// returned a clean `tool_calls` channel. Tool-carrying turns for these
-    /// templates must therefore ride the native channel with no envelope.
-    static func speaksNativeToolCalls(template: String) -> Bool {
-        template.contains("<|tool_call_start|>")
+    /// drives with a specialized handler (LFM2/2.5, Gemma 4, Qwen3-Coder/3.5,
+    /// Ministral/Mistral, GPT-OSS/Harmony, DeepSeek V3.2/V4, Kimi K2/K3,
+    /// Ling 3.0, Cohere2, MiniMax-M3, MiniCPM5, Muse, Functionary, Llama 3,
+    /// or a dedicated `tool_use` template).
+    ///
+    /// The engine turns any `response_format json_schema` into a
+    /// whole-completion grammar that OVERRIDES those handlers — verified on
+    /// LFM2.5-8B and Gemma-4-12B-It (with `ToolTurnEnvelope` attached, models
+    /// loop in thought or pick tool branches on normal chat questions; without
+    /// it, `llama.cpp` uses its dedicated parser and returns clean prose or
+    /// native `tool_calls`). Templates without a native tool syntax (such as
+    /// GLM-4 or prose templates) return false.
+    static func speaksNativeToolCalls(template: String, toolUseTemplate: String? = nil) -> Bool {
+        if toolUseTemplate != nil { return true }
+        // LFM2 / LFM2.5
+        if template.contains("<|tool_call_start|>") { return true }
+        // Gemma 4
+        if template.contains("<|tool_call>call:") { return true }
+        // Ministral / Mistral Large 3 / Mistral Small 3.2
+        if template.contains("[TOOL_CALLS]")
+            && (template.contains("[ARGS]")
+                || template.contains("[CALL_ID]")
+                || template.contains("[SYSTEM_PROMPT]")) {
+            return true
+        }
+        // GPT-OSS / LLM-jp Harmony
+        if template.contains("<|channel|>") || template.contains("chat_format=llm-jp-harmony-v1") {
+            return true
+        }
+        // Qwen3-Coder XML tool calls (also Nemotron Nano 3, Qwen3.5, StepFun-3.5)
+        if template.contains("<tool_call>")
+            && template.contains("<function=")
+            && template.contains("<parameter=")
+            && !template.contains("'<tool_call><function=' ~ tool_call.name ~ '>'") {
+            return true
+        }
+        // DeepSeek V3.2 / V4
+        if template.contains("dsml_token")
+            && template.contains("DSML")
+            && (template.contains("function_calls") || template.contains("tool_calls")) {
+            return true
+        }
+        // Kimi K2 Thinking / Kimi K3 / K2 Horizon
+        if (template.contains("<|tool_calls_section_begin|>") && template.contains("<|tool_call_begin|>"))
+            || (template.contains("<|open|>") && template.contains("<|close|>") && template.contains("<|end_of_msg|>"))
+            || (template.contains("<|ifm|im_start|>") && template.contains("<ifm|tool_calls>")) {
+            return true
+        }
+        // Ling 3.0 / Bailing V3, Cohere2 MoE, MiniMax-M3, MiniCPM5, Muse Glimmer, Functionary, GigaChatV3
+        if (template.contains("<role>ASSISTANT</role>") && template.contains("<arg_key>"))
+            || (template.contains("<|START_TEXT|>") && template.contains("<|START_ACTION|>"))
+            || (template.contains("]<]minimax[>[") && template.contains("<tool_call>") && template.contains("<invoke name="))
+            || (template.contains("Tool usage guidelines:") && template.contains("<function name=\"") && template.contains("<param name=\""))
+            || (template.contains("<atem:function_calls>") && template.contains("<|eom|>"))
+            || (template.contains(">>>all") && template.contains(">>>${recipient}"))
+            || (template.contains("<|role_sep|>") && template.contains("<|message_sep|>") && !template.contains("<|function_call|>")) {
+            return true
+        }
+        // Llama 3.1 / 3.2 / 3.3 built-in/custom tool call tag
+        if template.contains("<|python_tag|>") { return true }
+        return false
+    }
+
+    /// True only when the template explicitly recognizes the Qwen3 `/no_think`
+    /// prompt suffix or is a `<think>`-tag template without `enable_thinking`
+    /// / Gemma 4 channel support. Non-Qwen templates (Gemma 3, Gemma 4, Llama 3)
+    /// must NOT receive literal `\n/no_think` appended to user messages.
+    static func usesSlashNoThinkSwitch(template: String) -> Bool {
+        if template.contains("/no_think") { return true }
+        return template.contains("<think>")
+            && !template.contains("enable_thinking")
+            && !template.contains("<|channel>thought")
+    }
+
+    /// True when the template declares reasoning/thinking support (`enable_thinking`,
+    /// `<think>`, `<|think|>`, `<|channel>thought`, or `reasoning_effort`).
+    static func supportsThinkingTemplate(template: String) -> Bool {
+        template.contains("enable_thinking")
+            || template.contains("<think>")
+            || template.contains("<|think|>")
+            || template.contains("<|channel>thought")
+            || template.contains("reasoning_effort")
     }
 
     /// Resolves a model identity (full `.gguf` path or router alias) to a local
@@ -113,8 +184,26 @@ enum EngineToolTemplate {
     /// are the templates the envelope was built for.
     static func activeModelSpeaksNativeToolCalls(_ modelPath: String) -> Bool {
         let resolved = resolveGGUFPath(modelPath)
+        guard let (template, toolUseTemplate) = chatTemplates(at: resolved) else { return false }
+        return speaksNativeToolCalls(template: template, toolUseTemplate: toolUseTemplate)
+    }
+
+    /// True when the active model's template understands `/no_think` appended
+    /// to user messages. Unreadable metadata returns false so non-Qwen models
+    /// never receive literal `/no_think` text.
+    static func activeModelUsesSlashNoThinkSwitch(_ modelPath: String) -> Bool {
+        let resolved = resolveGGUFPath(modelPath)
         guard let (template, _) = chatTemplates(at: resolved) else { return false }
-        return speaksNativeToolCalls(template: template)
+        return usesSlashNoThinkSwitch(template: template)
+    }
+
+    /// True unless the active model's readable template has no reasoning or
+    /// thinking channel constructs (e.g., Gemma 3). Unreadable metadata stays
+    /// conservative (true) so unknown reasoning models still receive flags.
+    static func activeModelSupportsThinking(_ modelPath: String) -> Bool {
+        let resolved = resolveGGUFPath(modelPath)
+        guard let (template, _) = chatTemplates(at: resolved) else { return true }
+        return supportsThinkingTemplate(template: template)
     }
 
     /// True unless the active model's GGUF template is readable and lacks

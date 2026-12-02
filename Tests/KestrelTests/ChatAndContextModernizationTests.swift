@@ -193,6 +193,30 @@ final class ChatAndContextModernizationTests: CheckCase {
         let gemma4 = "{%- if tool_calls -%}<|tool_call>call:foo{}<tool_call|>{%- endif -%}"
         XCTAssertTrue(EngineToolTemplate.supportsToolRole(template: gemma4, toolUseTemplate: nil))
     }
+
+    func testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText() {
+        let notice = ChatMessage(role: "assistant", content: ChatStore.turnBudgetExhaustedNotice(limit: 10))
+        let messages = [
+            ChatMessage(role: "user", content: "find files"),
+            notice,
+        ]
+        let history = ChatStore.requestHistory(
+            system: "Sys",
+            summary: nil,
+            messages: messages,
+            from: 0,
+            supportsToolRole: true
+        )
+        XCTAssertEqual(history.map { $0["role"] as? String ?? "" }, ["system", "user"])
+
+        let wrapped = "Checking date.\n<tool_call>\n{\"name\": \"get_datetime\", \"arguments\": {}}\n</tool_call>"
+        XCTAssertEqual(ToolCallRescue.strippingRescuedCalls(from: wrapped), "Checking date.")
+
+        let bareCall = "<tool_call>\n{\"name\": \"get_datetime\", \"arguments\": {}}\n</tool_call>"
+        XCTAssertEqual(ToolCallRescue.strippingRescuedCalls(from: bareCall), "")
+
+        XCTAssertTrue(ChatStore.agentDisciplinePrompt.contains("answer directly in plain text without calling any tool"))
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -206,5 +230,6 @@ extension ChatAndContextModernizationTests {
             .init(name: "testBuiltinDatetimeToolSchemaAndExecution") { try $0.testBuiltinDatetimeToolSchemaAndExecution() },
             .init(name: "testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation") { try $0.testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation() },
             .init(name: "testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole") { $0.testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole() },
+            .init(name: "testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText") { $0.testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText() },
         ])
 }

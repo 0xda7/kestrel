@@ -404,9 +404,8 @@ public struct LlamaVerifierClient: MerlinVerifier.Client {
         self.temperature = temperature
     }
 
-    public func verify(prompt: String) async throws -> MerlinVerifier.Answer {
-        let endpoint = serverURL.appendingPathComponent("v1/chat/completions")
-        let payload: [String: Any] = [
+    public static func requestPayload(prompt: String, maxTokens: Int, temperature: Double) -> [String: Any] {
+        [
             "messages": [
                 ["role": "system",
                  "content": "You are a strict completion verifier. Answer with YES or NO first, then at most one sentence naming a concrete gap when the answer is NO."],
@@ -415,7 +414,16 @@ public struct LlamaVerifierClient: MerlinVerifier.Client {
             "max_tokens": maxTokens,
             "temperature": temperature,
             "cache_prompt": true,
+            // Verifier must answer directly on line 1 with YES/NO instead of
+            // burning its 256-token budget inside reasoning_content.
+            "chat_template_kwargs": ["enable_thinking": false],
+            "thinking_budget_tokens": 0,
         ]
+    }
+
+    public func verify(prompt: String) async throws -> MerlinVerifier.Answer {
+        let endpoint = serverURL.appendingPathComponent("v1/chat/completions")
+        let payload = Self.requestPayload(prompt: prompt, maxTokens: maxTokens, temperature: temperature)
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

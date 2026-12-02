@@ -1066,8 +1066,14 @@ struct NativeChatView: View {
         }
             .frame(height: 64)
             .onChange(of: draft) { _, value in
+                chat.activeDraftText = value
                 absorbLargeDraft(value)
                 scheduleDraftSave()
+            }
+            .onChange(of: chat.merlinClearDraftRevision) { _, _ in
+                draft = ""
+                attachments = []
+                images = []
             }
             .onPasteCommand(of: [.image, .png, .tiff, .fileURL]) { _ in
                 pasteFromClipboard()
@@ -1125,6 +1131,7 @@ struct NativeChatView: View {
         draftOwnerID = conversationID
         let saved = chat.conversations.first(where: { $0.id == conversationID })?.draft
         draft = saved?.text ?? ""
+        chat.activeDraftText = draft
         attachments = saved?.attachments ?? []
         images = saved?.imageURIs ?? []
     }
@@ -2428,6 +2435,7 @@ struct NativeChatView: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         draft = ""
+        chat.activeDraftText = ""
         let files = attachments
         let imgs = images
         attachments = []

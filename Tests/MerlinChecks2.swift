@@ -746,6 +746,38 @@ final class MerlinChecks2: CheckCase {
         XCTAssertEqual(actor.maxTokens, 1280)
     }
 
+    @MainActor func testModernFamiliesDetectedAndWireNormalizedWithoutResponseFormatOnRescue() async throws {
+        let store = MerlinProfileStore(storeURL: tempStoreURL())
+        XCTAssertEqual(store.profile(for: "/Users/admin/models/gemma-4-12b-it-Q4_K_M.gguf").toolCallMode, .nativeTools)
+        XCTAssertEqual(store.profile(for: "/Users/admin/models/gemma-3-4b-it-Q4_K_M.gguf").toolCallMode, .jsonEnvelope)
+        XCTAssertEqual(store.profile(for: "Qwen3-8B-Q4_K_M.gguf").toolCallMode, .nativeTools)
+        XCTAssertEqual(store.profile(for: "Qwen2.5-7B-Instruct-Q4_K_M.gguf").toolCallMode, .rescue)
+
+        // Rescue rung must not send response_format or tools.
+        var rescueActor = try scriptedActor(mode: .rescue,
+                                            responses: [.init(status: 200, body: chatBody(content: "{\"name\": \"fs_list\", \"arguments\": {\"path\": \".\"}}"))])
+        _ = try await rescueActor.toolCalls(prompt: "GOAL: list", turn: 1)
+        let rescueRequest = try XCTUnwrap(MerlinMockURLProtocol.recordedRequests().last)
+        XCTAssertNil(rescueRequest["response_format"], "rescue rung must stay unconstrained")
+        XCTAssertNil(rescueRequest["tools"])
+
+        // Wire normalization folds tool roles + adjacent user turns for jsonEnvelope (Gemma 3).
+        let rawMessages: [[String: Any]] = [
+            ["role": "system", "content": "GOAL: read file"],
+            ["role": "user", "content": "Begin turn 1."],
+            ["role": "assistant", "content": "", "tool_calls": [["id": "c1", "function": ["name": "fs_list", "arguments": "{\"path\":\".\"}"]]]],
+            ["role": "tool", "tool_call_id": "c1", "name": "fs_list", "content": "a.txt"],
+            ["role": "user", "content": "RUNTIME: continue"],
+            ["role": "user", "content": "Begin turn 2."],
+        ]
+        let normalized = LlamaServerActor.wireMessages(from: rawMessages, mode: .jsonEnvelope)
+        XCTAssertEqual(normalized.map { $0["role"] as? String ?? "" }, ["system", "user", "assistant", "user"])
+        let sys = try XCTUnwrap(normalized[0]["content"] as? String)
+        XCTAssertTrue(sys.contains("fs_list"))
+        XCTAssertTrue((normalized[3]["content"] as? String ?? "").contains("Tool result (fs_list):"))
+        XCTAssertTrue((normalized[3]["content"] as? String ?? "").contains("Begin turn 2."))
+    }
+
     // MARK: - Registration
 
     @MainActor static let __checkSet = CheckSet(
@@ -801,5 +833,6 @@ final class MerlinChecks2: CheckCase {
         .init(name: "testActorSendsProfileEnvelopeModeInResponseFormat") { try await $0.testActorSendsProfileEnvelopeModeInResponseFormat() },
         .init(name: "testSparkProfileCarriesReasoningFloorAndCorrectedNotes") { try $0.testSparkProfileCarriesReasoningFloorAndCorrectedNotes() },
         .init(name: "testSparkFloorRefusalAndAcceptanceStayLoud") { try $0.testSparkFloorRefusalAndAcceptanceStayLoud() },
+        .init(name: "testModernFamiliesDetectedAndWireNormalizedWithoutResponseFormatOnRescue") { try await $0.testModernFamiliesDetectedAndWireNormalizedWithoutResponseFormatOnRescue() },
     ])
 }

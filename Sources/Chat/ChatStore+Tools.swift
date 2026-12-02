@@ -155,7 +155,9 @@ extension ChatStore {
         agentContext = context
         stream(into: conversationIndex, port: context.port, temperature: context.temperature,
                maxTokens: context.maxTokens, system: context.system, thinking: context.thinking,
-               sampling: context.sampling, modalities: context.modalities, agentRun: context)
+               sampling: context.sampling, modalities: context.modalities,
+               continuationInstruction: "Continue the task from the tool results above. If you already have enough information, provide your final answer now.",
+               agentRun: context)
     }
 
     func respondToToolPermission(_ decision: ToolPermissionDecision) {

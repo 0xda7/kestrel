@@ -64,6 +64,36 @@ public struct MerlinModelProfile: Equatable, Sendable {
 
     /// The matrix rows, keyed by detected family.
     public static let known: [String: MerlinModelProfile] = [
+        "gemma-4": MerlinModelProfile(
+            family: "gemma-4",
+            toolCallMode: .nativeTools,
+            minCompletionTokens: sparkReasoningFloor,
+            templateNotes: "Rung 1 verified live on Gemma-4-12B-It-Q4_K_M: specialized llama.cpp parser produces clean native tool_calls with tool_choice: required."
+        ),
+        "gemma-3": MerlinModelProfile(
+            family: "gemma-3",
+            toolCallMode: .jsonEnvelope,
+            minCompletionTokens: defaultMinCompletionTokens,
+            templateNotes: "Strict user/assistant alternation template without native tool role; rides rung-2 jsonEnvelope with wire-normalized alternating history."
+        ),
+        "qwen3": MerlinModelProfile(
+            family: "qwen3",
+            toolCallMode: .nativeTools,
+            minCompletionTokens: sparkReasoningFloor,
+            templateNotes: "Rung 1 nativeTools with spark-class think headroom for <think> blocks."
+        ),
+        "llama-3": MerlinModelProfile(
+            family: "llama-3",
+            toolCallMode: .nativeTools,
+            minCompletionTokens: defaultMinCompletionTokens,
+            templateNotes: "Rung 1 nativeTools for Llama 3.1/3.2/3.3 instruct checkpoints."
+        ),
+        "mistral": MerlinModelProfile(
+            family: "mistral",
+            toolCallMode: .nativeTools,
+            minCompletionTokens: defaultMinCompletionTokens,
+            templateNotes: "Rung 1 nativeTools for Ministral / Mistral 3 family."
+        ),
         "spark-x2.5": MerlinModelProfile(
             family: "spark-x2.5",
             toolCallMode: .nativeTools,
@@ -206,10 +236,22 @@ public final class MerlinProfileStore: @unchecked Sendable {
         // lfm2.5, and "deepseek-r1" wins over a bare "deepseek" marker.
         let markers: [(marker: String, family: String)] = [
             ("deepseek-r1", "deepseek-r1"),
-            ("glm-4", "glm-4"),
-            ("qwen3.5", "qwen3.5"),
+            ("mistral-small-3", "mistral"),
+            ("mistral-large", "mistral"),
             ("spark-x2.5", "spark-x2.5"),
+            ("ministral", "mistral"),
+            ("llama-3.3", "llama-3"),
+            ("llama-3.2", "llama-3"),
+            ("llama-3.1", "llama-3"),
+            ("qwen3.5", "qwen3.5"),
+            ("gemma-4", "gemma-4"),
+            ("gemma4", "gemma-4"),
+            ("gemma-3", "gemma-3"),
+            ("gemma3", "gemma-3"),
             ("lfm2.5", "lfm2.5"),
+            ("qwen-3", "qwen3"),
+            ("qwen3", "qwen3"),
+            ("glm-4", "glm-4"),
         ]
         for (marker, family) in markers where lowered.contains(marker) {
             return family

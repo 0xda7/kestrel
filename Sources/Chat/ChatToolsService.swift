@@ -617,6 +617,36 @@ enum ToolCallRescue {
         channelToolCalls.filter { !$0.name.isEmpty }.isEmpty && !cancelled && !reportedError
     }
 
+    /// Removes rescued `<tool_call>...</tool_call>` tags (or a standalone
+    /// rescued JSON object / fenced JSON call block) from display text so raw
+    /// call syntax does not clutter chat bubbles when rescue promotes it into
+    /// a real tool call card.
+    static func strippingRescuedCalls(from text: String) -> String {
+        var stripped = text
+        while let open = stripped.range(of: "<tool_call>"),
+              let close = stripped.range(of: "</tool_call>", range: open.upperBound..<stripped.endIndex) {
+            stripped.removeSubrange(open.lowerBound..<close.upperBound)
+        }
+        var trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("```"), let newline = trimmed.firstIndex(of: "\n"), trimmed.hasSuffix("```") {
+            let inner = String(trimmed[trimmed.index(after: newline)..<trimmed.index(trimmed.endIndex, offsetBy: -3)])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if looksLikeCallJSON(inner) { return "" }
+        }
+        if looksLikeCallJSON(trimmed) { return "" }
+        trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed
+    }
+
+    private static func looksLikeCallJSON(_ text: String) -> Bool {
+        guard text.hasPrefix("{"), text.hasSuffix("}"),
+              let data = text.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (object["name"] ?? object["tool"] ?? object["tool_name"]) as? String != nil
+        else { return false }
+        return true
+    }
+
     /// Extracts balanced `{...}` spans that look like tool-call objects:
     /// bare, fenced, or wrapped in `<tool_call>` tags. A naive brace-count is
     /// string-aware so braces inside quoted values do not break balancing.
@@ -687,20 +717,31 @@ enum ToolTurnEnvelope {
         case reply(String)
     }
 
+    /// System prompt contract injected whenever `shouldConstrain` activates
+    /// the envelope schema, so models without native tool-call training know
+    /// to answer ordinary questions via `{"reply": ...}` rather than calling tools.
+    static let systemPromptInstruction = """
+    Response format: reply with a single JSON object. For ordinary answers, explanations, or conversation, use {"reply": "your answer"}. Only when a tool is genuinely needed, use {"name": "tool_name", "arguments": {...}}.
+    """
+
     /// When the constraint binds: a local request, the bundled engine (a
     /// custom binary may predate json_schema support and keeps the legacy
     /// unconstrained path), tools actually offered after every gate — a
     /// blocklisted model offers no tools, sends no schema, and cannot
     /// 500 (ToolSupport clears `availableTools` before this point) — and an
-    /// active model whose template has NO native tool-call syntax the
-    /// engine specializes in (see EngineToolTemplate.speaksNativeToolCalls).
+    /// active model whose template supports tool roles yet has NO native
+    /// tool-call syntax the engine specializes in (see
+    /// EngineToolTemplate.speaksNativeToolCalls). Templates without tool-role
+    /// support (like Gemma 3) default to unconstrained prose + `<tool_call>`
+    /// rescue unless `mode == "on"`.
     static func shouldConstrain(remote: Bool, engineKind: String, toolCount: Int,
-                                nativeToolCalls: Bool, mode: String = "auto") -> Bool {
+                                nativeToolCalls: Bool, mode: String = "auto",
+                                supportsToolRole: Bool = true) -> Bool {
         guard !remote, engineKind == "bundled", toolCount > 0 else { return false }
         switch mode {
         case "on": return true
         case "off": return false
-        default: return !nativeToolCalls
+        default: return !nativeToolCalls && supportsToolRole
         }
     }
 

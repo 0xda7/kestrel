@@ -82,21 +82,26 @@ extension ChatStore {
         let localSupportsToolRole = remoteRoute
             ? true
             : EngineToolTemplate.activeModelSupportsToolRole(ToolSupport.currentModelIdentity ?? "")
+        let localSupportsThinking = remoteRoute
+            ? true
+            : EngineToolTemplate.activeModelSupportsThinking(ToolSupport.currentModelIdentity ?? "")
+        let usesSlashNoThink = remoteRoute
+            ? false
+            : EngineToolTemplate.activeModelUsesSlashNoThinkSwitch(ToolSupport.currentModelIdentity ?? "")
         let toolsEnabled = SettingsNumericCoercion.bool(SettingsKeys.agentToolsEnabled, default: false)
         let javaScriptEnabled = SettingsNumericCoercion.bool(SettingsKeys.jsSandboxEnabled, default: false)
         let memoryToolsEnabled = ChatMemoryService.isEnabled
         let agentTurnLimit = Self.configuredAgentTurnLimit
         let enabledToolNames = conversations[i].enabledToolNames
-        // Small distilled models drift when tools are mounted: they announce a
-        // call in prose, stack several at once, or declare victory unverified.
-        // The discipline block is added only when any tool is actually offered.
-        var systemWithCwd = toolCwd.map {
+        let convMessageCount = conversations[i].messages.count
+        let convHasArchived = !(conversations[i].archived ?? []).isEmpty
+        // Note: agentDisciplinePrompt and tool notes are appended AFTER
+        // availableTools is filtered below so a chat with no surviving tools
+        // (or no working folder) never prompts the model to invent tool calls.
+        let systemWithCwd = toolCwd.map {
             (system.isEmpty ? "" : system + "\n\n")
             + "File tools work inside \($0). Use paths relative to it, and never call them for text that only exists in this conversation."
         } ?? system
-        if toolsEnabled || javaScriptEnabled || memoryToolsEnabled {
-            systemWithCwd += "\n\n" + Self.agentDisciplinePrompt
-        }
 
         var history = Self.requestHistory(system: systemWithCwd,
                                           summary: conversations[i].summary,
@@ -113,14 +118,15 @@ extension ChatStore {
         }
 
         // Reasoning off can come from the toggle or a typed /no_think; a typed
-        // switch overrides the toggle for this turn. Not persisted to history.
+        // switch overrides the toggle for this turn. Literal `/no_think` is
+        // only injected for templates that actually understand that Qwen switch.
         var reasoningOff = !thinking || sampling.reasoningEffort == "off"
         if let last = history.lastIndex(where: { ($0["role"] as? String) == "user" }) {
             let typed = Self.messageText(history[last]["content"])
             if typed.contains("/no_think") { reasoningOff = true }
             else if typed.contains("/think") { reasoningOff = false }
 
-            if reasoningOff, !typed.contains("/no_think") {
+            if reasoningOff, !typed.contains("/no_think"), usesSlashNoThink {
                 if let s = history[last]["content"] as? String {
                     history[last]["content"] = s + "\n/no_think"
                 } else if var parts = history[last]["content"] as? [[String: Any]] {
@@ -245,8 +251,9 @@ extension ChatStore {
                     let dt = now.timeIntervalSince(first)
                     if dt > 0.3 { speed = Double(stamps.count - 1) / dt }
                 }
-                buffer.write(reasoning: accumulator.reasoning,
-                             visible: accumulator.visible, speed: speed)
+                let (inline, clean) = Self.splitInlineChannelThought(accumulator.visible)
+                buffer.write(reasoning: accumulator.reasoning + inline,
+                             visible: clean, speed: speed)
             }
 
             func drain(_ bytes: URLSession.AsyncBytes) async throws -> Bool {
@@ -282,15 +289,26 @@ extension ChatStore {
                 if availableTools.isEmpty {
                     if toolsEnabled, !remote {
                         availableTools = try await ChatToolsService.list(port: port)
-                        // without a folder these write wherever the engine happens to run,
-                        // and the model invents paths for text that is not a file at all
+                        // Without a selected conversation/project folder, remove
+                        // all cwd-scoped tools (read/glob/grep/get_info/edit/write/shell)
+                        // so the engine never inspects macOS root `/`.
                         if toolCwd == nil {
-                            availableTools.removeAll { $0.usesCwd && $0.writesData }
+                            availableTools.removeAll { $0.usesCwd }
                         }
                     }
                     if toolsEnabled { availableTools.append(ChatToolsService.builtinDatetimeTool) }
                     if javaScriptEnabled { availableTools.append(JavaScriptSandboxService.tool) }
-                    if memoryToolsEnabled { availableTools.append(contentsOf: ChatMemoryService.tools) }
+                    if memoryToolsEnabled {
+                        if convMessageCount >= 6 {
+                            availableTools.append(contentsOf: ChatMemoryService.tools.filter {
+                                $0.name != ChatMemoryService.recallName
+                            })
+                        }
+                        if convHasArchived,
+                           let recallTool = ChatMemoryService.tools.first(where: { $0.name == ChatMemoryService.recallName }) {
+                            availableTools.append(recallTool)
+                        }
+                    }
                     availableTools += await KestrelMCPService.shared.discoverTools()
                     if ToolSupport.isBlocked(ToolSupport.currentModelIdentity) { availableTools = [] }
                     if let enabledToolNames {
@@ -304,26 +322,72 @@ extension ChatStore {
                 // no engine to key, so it stays local-only.
                 let streamIdentity = ChatStreamIdentity.value(conversationID: convID, model: activeModel)
                 var requestMessages = history
-                if !availableTools.isEmpty, !remote, !localSupportsToolRole {
-                    // Templates without a `tools` block (like Gemma 3) never
-                    // render the OpenAI `tools` array into the prompt; give
-                    // the model concise descriptions in the system block.
-                    let toolSummaryLines = availableTools.compactMap { info -> String? in
-                        guard let fn = info.openAIDefinition?["function"] as? [String: Any],
-                              let name = fn["name"] as? String else { return nil }
-                        let desc = (fn["description"] as? String) ?? info.displayName
-                        let props = ((fn["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.sorted() ?? []
-                        let argHint = props.isEmpty ? "no arguments" : "args: " + props.joined(separator: ", ")
-                        return "- \(name) (\(argHint)): \(desc)"
+
+                func appendSystemNote(_ note: String) {
+                    let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    if let sysIdx = requestMessages.firstIndex(where: { ($0["role"] as? String) == "system" }) {
+                        let existing = (requestMessages[sysIdx]["content"] as? String) ?? ""
+                        requestMessages[sysIdx]["content"] = existing.isEmpty ? trimmed : existing + "\n\n" + trimmed
+                    } else {
+                        requestMessages.insert(["role": "system", "content": trimmed], at: 0)
                     }
-                    if !toolSummaryLines.isEmpty {
-                        let toolsNote = "Available tools:\n" + toolSummaryLines.joined(separator: "\n")
-                        if let sysIdx = requestMessages.firstIndex(where: { ($0["role"] as? String) == "system" }) {
-                            let existing = (requestMessages[sysIdx]["content"] as? String) ?? ""
-                            requestMessages[sysIdx]["content"] = existing.isEmpty ? toolsNote : existing + "\n\n" + toolsNote
-                        } else {
-                            requestMessages.insert(["role": "system", "content": toolsNote], at: 0)
+                }
+
+                let nativeToolCalls = EngineToolTemplate.activeModelSpeaksNativeToolCalls(
+                    ToolSupport.currentModelIdentity ?? "")
+                let grammarMode = UserDefaults.standard.string(
+                    forKey: SettingsKeys.toolGrammarMode) ?? "auto"
+
+                if !availableTools.isEmpty {
+                    appendSystemNote(Self.agentDisciplinePrompt)
+                }
+
+                var shouldSendToolsOnWire = !availableTools.isEmpty
+                var toolDefinitions: [[String: Any]] = []
+                if !availableTools.isEmpty {
+                    toolDefinitions = availableTools.compactMap(\.openAIDefinition)
+                    let constrain = ToolTurnEnvelope.shouldConstrain(
+                        remote: remote,
+                        engineKind: ServerSettings.engineKind,
+                        toolCount: toolDefinitions.count,
+                        nativeToolCalls: nativeToolCalls,
+                        mode: grammarMode,
+                        supportsToolRole: localSupportsToolRole)
+
+                    if !remote, !localSupportsToolRole {
+                        // Templates without a `tools` block (like Gemma 3) never
+                        // render the OpenAI `tools` array into the prompt; give
+                        // the model concise descriptions in the system block.
+                        let toolSummaryLines = availableTools.compactMap { info -> String? in
+                            guard let fn = info.openAIDefinition?["function"] as? [String: Any],
+                                  let name = fn["name"] as? String else { return nil }
+                            let desc = (fn["description"] as? String) ?? info.displayName
+                            let props = ((fn["parameters"] as? [String: Any])?["properties"] as? [String: Any])?.keys.sorted() ?? []
+                            let argHint = props.isEmpty ? "no arguments" : "args: " + props.joined(separator: ", ")
+                            return "- \(name) (\(argHint)): \(desc)"
                         }
+                        if !toolSummaryLines.isEmpty {
+                            appendSystemNote("Available tools:\n" + toolSummaryLines.joined(separator: "\n"))
+                        }
+                        if constrain, let format = ToolTurnEnvelope.responseFormat(definitions: toolDefinitions) {
+                            appendSystemNote(ToolTurnEnvelope.systemPromptInstruction)
+                            // Defer adding to body until body is declared below via grammarConstrained flag
+                            grammarConstrained = true
+                            _ = format
+                        } else {
+                            shouldSendToolsOnWire = false
+                            appendSystemNote("""
+                            Only when a tool is genuinely needed, call it by outputting:
+                            <tool_call>
+                            {"name": "tool_name", "arguments": {...}}
+                            </tool_call>
+                            Otherwise answer directly in plain text.
+                            """)
+                        }
+                    } else if constrain {
+                        appendSystemNote(ToolTurnEnvelope.systemPromptInstruction)
+                        grammarConstrained = true
                     }
                 }
                 var body: [String: Any] = [
@@ -372,48 +436,36 @@ extension ChatStore {
                     .filter { !$0.isEmpty }
                 if !stopList.isEmpty { body["stop"] = stopList }
                 if let activeModel { body["model"] = activeModel }
-                if !availableTools.isEmpty {
-                    let toolDefinitions = availableTools.compactMap(\.openAIDefinition)
+                if shouldSendToolsOnWire, !toolDefinitions.isEmpty {
                     body["tools"] = toolDefinitions
                     body["tool_choice"] = "auto"
-                    // Mission C1: grammar-constrained tool calls for prose
-                    // emitters. The envelope grammar overrides the engine's
-                    // native tool-call handlers, so it stands down for
-                    // templates that speak a native call syntax (see
-                    // ToolTurnEnvelope — the 2026-10-23 LFM2.5 finding). The
-                    // toolGrammarMode setting overrides the auto decision:
-                    // "on" for models that need the decode discipline, "off"
-                    // for models whose native channel is reliable.
-                    let nativeToolCalls = EngineToolTemplate.activeModelSpeaksNativeToolCalls(
-                        ToolSupport.currentModelIdentity ?? "")
-                    let grammarMode = UserDefaults.standard.string(
-                        forKey: SettingsKeys.toolGrammarMode) ?? "auto"
-                    if ToolTurnEnvelope.shouldConstrain(remote: remote,
-                                                        engineKind: ServerSettings.engineKind,
-                                                        toolCount: toolDefinitions.count,
-                                                        nativeToolCalls: nativeToolCalls,
-                                                        mode: grammarMode),
+                    if grammarConstrained,
                        let format = ToolTurnEnvelope.responseFormat(definitions: toolDefinitions) {
                         body["response_format"] = format
-                        grammarConstrained = true
+                    } else {
+                        grammarConstrained = false
                     }
-                }
-                if reasoningOff {
-                    body["chat_template_kwargs"] = ["enable_thinking": false]
-                    // For templates that ignore enable_thinking (Qwen3.6 still
-                    // prefills <think>): 0 forces the reasoning block to close now.
-                    body["thinking_budget_tokens"] = 0
                 } else {
-                    var kwargs: [String: Any] = ["enable_thinking": true]
-                    // "default" leaves the value out so the template picks its own.
-                    if sampling.reasoningEffort != "default" {
-                        kwargs["reasoning_effort"] = sampling.reasoningEffort
+                    grammarConstrained = false
+                }
+                if localSupportsThinking {
+                    if reasoningOff {
+                        body["chat_template_kwargs"] = ["enable_thinking": false]
+                        // For templates that ignore enable_thinking (Qwen3.6 still
+                        // prefills <think>): 0 forces the reasoning block to close now.
+                        body["thinking_budget_tokens"] = 0
+                    } else {
+                        var kwargs: [String: Any] = ["enable_thinking": true]
+                        // "default" leaves the value out so the template picks its own.
+                        if sampling.reasoningEffort != "default" {
+                            kwargs["reasoning_effort"] = sampling.reasoningEffort
+                        }
+                        body["chat_template_kwargs"] = kwargs
+                        if let budget = Self.reasoningBudget(for: sampling.reasoningEffort) {
+                            body["thinking_budget_tokens"] = budget
+                        }
+                        body["reasoning_control"] = true
                     }
-                    body["chat_template_kwargs"] = kwargs
-                    if let budget = Self.reasoningBudget(for: sampling.reasoningEffort) {
-                        body["thinking_budget_tokens"] = budget
-                    }
-                    body["reasoning_control"] = true
                 }
                 // Pin to slot 0 so the saved/restored KV always matches the chat.
                 if self?.slotPersistEnabled == true { body["id_slot"] = 0 }
@@ -611,11 +663,26 @@ extension ChatStore {
                     }
                 } else {
                     // Legacy unconstrained path (remote providers, custom
-                    // engine binaries): small models often write the call as
-                    // a fenced JSON blob or a <tool_call> tag instead of
-                    // using the channel, then claim the tool ran. Salvage
-                    // those into real pending calls so permissions still flow.
+                    // engine binaries, non-tool templates): small models write
+                    // the call as a fenced JSON blob or `<tool_call>` tag.
+                    // Salvage those into real pending calls and strip the raw
+                    // call markup so it doesn't clutter the visible bubble.
                     rescuedToolCalls = ToolCallRescue.rescuedCalls(text: visible, toolNames: names)
+                    if !rescuedToolCalls.isEmpty {
+                        let cleanVisible = ToolCallRescue.strippingRescuedCalls(from: visible)
+                        if hadReasoning {
+                            let thoughtPrefix = displayText.split(separator: "</think>", maxSplits: 1,
+                                                                  omittingEmptySubsequences: false).first.map(String.init) ?? ""
+                            let rawReasoning = thoughtPrefix.hasPrefix("<think>")
+                                ? String(thoughtPrefix.dropFirst(7))
+                                : accumulator.reasoning
+                            displayText = rawReasoning.isEmpty
+                                ? cleanVisible
+                                : "<think>" + rawReasoning + (cleanVisible.isEmpty ? "" : "</think>" + cleanVisible)
+                        } else {
+                            displayText = cleanVisible
+                        }
+                    }
                 }
             }
             let finalText = displayText
@@ -912,7 +979,8 @@ extension ChatStore {
             }
         }
         history += messages[safeStart...].enumerated().compactMap { offset, m -> [String: Any]? in
-            guard !skipped.contains(safeStart + offset) else { return nil }
+            guard !skipped.contains(safeStart + offset),
+                  !Self.isAgentPauseNotice(m) else { return nil }
             if m.role == "tool", let callID = m.toolCallID {
                 if supportsToolRole {
                     return ["role": "tool", "tool_call_id": callID, "content": m.content]

@@ -278,33 +278,34 @@ public struct LlamaServerActor: MerlinActor, MerlinActorWithFeedback {
         let endpoint = serverURL.appendingPathComponent("v1/chat/completions")
         switch profile.toolCallMode {
         case .nativeTools:
-            let object = try await session.transmit(requestPayload(includeTools: true),
+            let object = try await session.transmit(requestPayload(mode: .nativeTools),
                                                     to: endpoint, rung: "nativeTools")
             return try Self.parseNativeTools(object)
         case .jsonEnvelope:
-            let object = try await session.transmit(requestPayload(includeTools: false),
+            let object = try await session.transmit(requestPayload(mode: .jsonEnvelope),
                                                     to: endpoint, rung: "jsonEnvelope")
             return try Self.parseEnvelope(object)
         case .rescue:
-            let object = try await session.transmit(requestPayload(includeTools: false),
+            let object = try await session.transmit(requestPayload(mode: .rescue),
                                                     to: endpoint, rung: "rescue")
             return try Self.parseRescue(object)
         }
     }
 
-    private func requestPayload(includeTools: Bool) -> [String: Any] {
+    private func requestPayload(mode: MerlinModelProfile.ToolCallMode) -> [String: Any] {
         var payload: [String: Any] = [
             "model": (modelPath as NSString).lastPathComponent,
-            "messages": session.currentMessages,
+            "messages": Self.wireMessages(from: session.currentMessages, mode: mode),
             "max_tokens": maxTokens,
             "temperature": temperature,
             "cache_prompt": true,
         ]
         if contextTokens > 0 { payload["n_ctx"] = contextTokens }
-        if includeTools {
+        switch mode {
+        case .nativeTools:
             payload["tools"] = MerlinToolSchema.openAIToolsPayload()
             payload["tool_choice"] = "required"
-        } else {
+        case .jsonEnvelope:
             // Rung-2 grammar strength follows the profile (slice 6): the
             // shared shape enforces call SHAPE only; .perToolSchemas adds
             // one branch per tool carrying its registry schema, so
@@ -312,8 +313,97 @@ public struct LlamaServerActor: MerlinActor, MerlinActorWithFeedback {
             // become unemittable.
             payload["response_format"] = MerlinToolSchema.envelopeResponseFormat(
                 mode: profile.envelopeMode)
+        case .rescue:
+            // Rung 3 uses plain unconstrained completion and scans content.
+            break
         }
         return payload
+    }
+
+    /// Normalizes a session transcript for the wire without mutating
+    /// `session.currentMessages`:
+    /// - On `.nativeTools` templates (`gemma-4`, `spark-x2.5`, `qwen3.5`,
+    ///   `deepseek-r1`, `lfm2.5`), preserves the native role sequence
+    ///   (including explicit `"RUNTIME:"` correction + `"Begin turn N"` turns).
+    /// - On non-native modes (`.jsonEnvelope` / `.rescue`), injects the
+    ///   available tool schemas + JSON call shape into the system prompt,
+    ///   rewrites `assistant(tool_calls)` / `role: "tool"` into alternating
+    ///   `assistant` / `user` text turns, and merges adjacent same-role turns
+    ///   so strict-alternation templates (Gemma 3, GLM-4) never fail HTTP 400
+    ///   or fly blind without tool signatures.
+    public static func wireMessages(from messages: [[String: Any]],
+                                    mode: MerlinModelProfile.ToolCallMode) -> [[String: Any]] {
+        guard mode != .nativeTools else { return messages }
+        var working = messages
+        let toolContract = nonNativeToolContractPrompt()
+        if let sysIdx = working.firstIndex(where: { ($0["role"] as? String) == "system" }) {
+            let existing = (working[sysIdx]["content"] as? String) ?? ""
+            working[sysIdx]["content"] = existing.isEmpty ? toolContract : existing + "\n\n" + toolContract
+        } else {
+            working.insert(["role": "system", "content": toolContract], at: 0)
+        }
+        working = working.compactMap { message -> [String: Any]? in
+            let role = message["role"] as? String ?? ""
+            if role == "tool" {
+                let name = (message["name"] as? String) ?? "tool"
+                let content = (message["content"] as? String) ?? ""
+                return ["role": "user", "content": "Tool result (\(name)):\n\(content)"]
+            }
+            if role == "assistant", let calls = message["tool_calls"] as? [[String: Any]], !calls.isEmpty {
+                let text = (message["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let callLines = calls.compactMap { call -> String? in
+                    guard let fn = call["function"] as? [String: Any],
+                          let name = fn["name"] as? String else { return nil }
+                    let rawArgs = (fn["arguments"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let args = (rawArgs?.isEmpty == false) ? rawArgs! : "{}"
+                    return "{\"name\": \"\(name)\", \"arguments\": \(args)}"
+                }.joined(separator: "\n")
+                let combined = text.isEmpty ? callLines : text + "\n" + callLines
+                return ["role": "assistant", "content": combined]
+            }
+            return message
+        }
+        return mergingAdjacentSameRole(working)
+    }
+
+    private static func mergingAdjacentSameRole(_ messages: [[String: Any]]) -> [[String: Any]] {
+        var result: [[String: Any]] = []
+        for message in messages {
+            guard let role = message["role"] as? String,
+                  let prev = result.last,
+                  (prev["role"] as? String) == role else {
+                result.append(message)
+                continue
+            }
+            let hasCalls = (message["tool_calls"] as? [[String: Any]])?.isEmpty == false
+            let prevHasCalls = (prev["tool_calls"] as? [[String: Any]])?.isEmpty == false
+            if (role == "user" || role == "assistant"), !hasCalls, !prevHasCalls,
+               let a = prev["content"] as? String, let b = message["content"] as? String {
+                let merged = a.isEmpty ? b : (b.isEmpty ? a : a + "\n\n" + b)
+                result[result.count - 1]["content"] = merged
+            } else {
+                result.append(message)
+            }
+        }
+        return result
+    }
+
+    private static func nonNativeToolContractPrompt() -> String {
+        let lines = MerlinToolSchema.definitions.map { def -> String in
+            let params = def.parameters
+            let props = (params["properties"] as? [String: Any]) ?? [:]
+            let required = Set((params["required"] as? [String]) ?? [])
+            let argDesc = props.keys.sorted().map { key in
+                required.contains(key) ? "\(key)*" : key
+            }.joined(separator: ", ")
+            let sig = argDesc.isEmpty ? "no args" : "args: \(argDesc)"
+            return "- \(def.name) (\(sig)): \(def.description)"
+        }
+        return """
+        Reply with a single JSON tool call object: {"name": "<tool>", "arguments": {<args>}}.
+        Required argument keys are marked with *:
+        \(lines.joined(separator: "\n"))
+        """
     }
 
     // MARK: - Rung 1: native tools (parse exposed for checks)

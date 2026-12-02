@@ -201,6 +201,16 @@ extension ChatStore {
         "Misión en pausa: el agente agotó su presupuesto de \(limit) turnos de herramientas antes de terminar. Pulsa «Continuar» en la tarjeta para retomarla donde quedó, con un presupuesto nuevo y el historial intacto. / Mission paused: the agent used up its \(limit) tool-turn budget before finishing. Tap \"Continue\" on the card to pick up where it left off, with a fresh budget and the transcript intact."
     }
 
+    /// True for UI-only turn-budget pause cards so they never re-enter LLM
+    /// prompt history (otherwise resuming sends a trailing assistant prefill
+    /// instead of a user/tool continuation turn).
+    nonisolated static func isAgentPauseNotice(_ message: ChatMessage) -> Bool {
+        message.role == "assistant"
+            && (message.toolCalls ?? []).isEmpty
+            && message.content.hasPrefix("Misión en pausa:")
+            && message.content.contains("Mission paused:")
+    }
+
     nonisolated static func compactionCutoff(messages: [ChatMessage], alreadyCompacted: Int,
                                              keepTokens: Int = 0,
                                              minTailMessages: Int = ChatDefaults.compactionMinTailMessages) -> Int? {

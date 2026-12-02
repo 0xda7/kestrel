@@ -27,8 +27,9 @@ final class ChatStore: ObservableObject {
     }
     /// Appended to the system prompt only when tools are mounted. Kept short
     /// and imperative: small context windows are the norm here.
-    static let agentDisciplinePrompt = """
+    nonisolated static let agentDisciplinePrompt = """
     Tool use rules:
+    - If the user's message is a general question, explanation, or writing request that does not require external data or an action, answer directly in plain text without calling any tool.
     - Call a tool through the function-call channel only. Never write the call as prose or inside a code fence in your reply.
     - One tool call per turn. Wait for its result before deciding the next step.
     - If a call fails, read the error and adjust the arguments; do not repeat it unchanged.
@@ -47,6 +48,18 @@ final class ChatStore: ObservableObject {
     @Published var pendingToolPermission: PendingToolPermission?
     @Published var pendingAgentContinuation: PendingAgentContinuation?
     @Published var queuedMessage: QueuedChatMessage?
+    /// Live composer draft text (kept in sync without the 350ms persistence
+    /// debounce so UI controls like Merlin Run Draft activate immediately).
+    @Published var activeDraftText: String = ""
+    /// Monotonic signal incremented when an external runner (Merlin) consumes
+    /// and clears the composer draft.
+    @Published var merlinClearDraftRevision: Int = 0
+
+    func clearActiveDraft(for conversationID: UUID) {
+        activeDraftText = ""
+        merlinClearDraftRevision += 1
+        updateDraft(conversationID: conversationID, text: "", attachments: [], imageURIs: [])
+    }
     let live = LiveStream()
     static let streamingSession: URLSession = {
         let cfg = URLSessionConfiguration.default

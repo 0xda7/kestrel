@@ -1569,6 +1569,13 @@ final class MerlinChecks3: CheckCase {
         XCTAssertEqual(headers.first?["Authorization"], "Bearer secret-kestrel-test-token")
     }
 
+    func testLlamaVerifierDisablesThinkingToPreventBudgetStarvation() throws {
+        let payload = LlamaVerifierClient.requestPayload(prompt: "Verify claim", maxTokens: 256, temperature: 0)
+        let kwargs = try XCTUnwrapSpec(payload["chat_template_kwargs"] as? [String: Any])
+        XCTAssertEqual(kwargs["enable_thinking"] as? Bool, false)
+        XCTAssertEqual(payload["thinking_budget_tokens"] as? Int, 0)
+    }
+
     // MARK: - Registration
 
     @MainActor static let __checkSet = CheckSet(
@@ -1639,6 +1646,7 @@ final class MerlinChecks3: CheckCase {
             .init(name: "testAutonomyL0RequiresOperatorApprovalForMutatingTools") { try await $0.testAutonomyL0RequiresOperatorApprovalForMutatingTools() },
             .init(name: "testVerifierMechanicalCommandGateAndNonEmptyArtifact") { try await $0.testVerifierMechanicalCommandGateAndNonEmptyArtifact() },
             .init(name: "testLlamaServerActorSendsBearerAuthorizationHeaderWhenConfigured") { try await $0.testLlamaServerActorSendsBearerAuthorizationHeaderWhenConfigured() },
+            .init(name: "testLlamaVerifierDisablesThinkingToPreventBudgetStarvation") { try $0.testLlamaVerifierDisablesThinkingToPreventBudgetStarvation() },
         ])
 }
 
