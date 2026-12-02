@@ -3,6 +3,20 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.1] - 2026-12-02
+
+Automatic interrupted-download recovery and bounded transfer queue.
+
+### Fixed
+
+- **Interrupted download recovery & concurrency queue (`ModelStore`, `DownloadItem`,
+  `ModelsTab`, `Components`)**: `ModelStore` now scans `~/models`, `~/models/imagen`,
+  and `~/models/whisper` on launch for interrupted `.download` partial files,
+  resolves their recorded HuggingFace / Whisper / VAD URLs newest-first, surfaces
+  every partial in the Downloads section with `Resume all`, `Pause all`, and
+  partial-cleanup `Cancel` controls, and caps concurrent active downloads at `2`
+  so queued models complete cleanly instead of saturating bandwidth.
+
 ## [0.93.0] - 2026-12-02
 
 Security hardening, CI supply-chain tightening, and architecture documentation release.
