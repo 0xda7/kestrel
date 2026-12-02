@@ -3,6 +3,20 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.3] - 2026-12-02
+
+Security hardening patch eliminating OpenSSL CLI argument taint and passphrase exposure in the LAN TLS proxy.
+
+### Security
+
+- **Local TLS proxy certificate generation (`LocalTLSProxy`)**:
+  replaced dynamic OpenSSL command-line arguments and `-passout pass:...` with
+  a private `0700` working directory (`openssl.cnf` with strictly validated DNS
+  SANs), compile-time static `/usr/bin/openssl` argument arrays, and `stdin` pipe
+  passphrase delivery (`CWE-078` / `CWE-214`), resolving CodeQL alert `#2`;
+  added SAN sanitization and metacharacter passphrase regression tests in
+  `LocalTLSProxyTests` (`837 checks, 0 failures`).
+
 ## [0.93.2] - 2026-12-02
 
 Updated application branding, README showcase imagery, security hardening for Unicode truncation, and CodeQL/CI stability fixes.
