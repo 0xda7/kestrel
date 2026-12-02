@@ -3,6 +3,33 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.2] - 2026-12-02
+
+Updated application branding, README showcase imagery, security hardening for Unicode truncation, and CodeQL/CI stability fixes.
+
+### Security & Reliability
+
+- **UTF-8 / `String` length conflation fix (`ChatStore.utf8Prefix`, `ChatNative`)**:
+  replaced UTF-8-byte-derived `String.prefix(_:)` truncation in `compactionPrompt`
+  with grapheme-safe `ChatStore.utf8Prefix(_:maxBytes:)` so multi-scalar clusters
+  (`👍🏿`, ZWJ sequences) never split or exceed token/byte budgets; updated composer
+  caret placement to `NSRange(text.endIndex..<text.endIndex, in: text)` and added
+  regression coverage in `CompactionWindowTests` (`835 checks, 0 failures`).
+- **CodeQL & CI runner reliability (`codeql.yml`, `BoundedTeardownTests`)**:
+  pinned CodeQL to `macos-26` with `swift build -j 2 --target KestrelCore` to
+  prevent extractor memory contention hangs, and widened CI VM jitter tolerance
+  in `BoundedTeardownTests.testSigtermImmuneChildIsSigkilledAtTheCap`.
+
+### Changed
+
+- **Kestrel AI Engine icon, Liquid Glass glyph, Web UI & installer branding**:
+  updated `AppIcon.icns`, `AppIcon.icon/` (`icon.json` + `glyph.png`), tracked
+  `Assets/kestrel-icon-1024.png`, `Assets/kestrel-icon.svg`, `Assets/kestrel-logo.svg`,
+  and `Assets/kestrel-logo.png`, refreshed `README.md` hero & screenshots, removed
+  stale `apple-splash-*.png` files from `Assets/web-ui/`, replaced upstream inline
+  SVG/favicon assets via `scripts/rebrand-webui.sh`, and aligned DMG installer
+  accents in `scripts/dmg-background.swift`.
+
 ## [0.93.1] - 2026-12-02
 
 Automatic interrupted-download recovery and bounded transfer queue.
