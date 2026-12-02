@@ -3,6 +3,43 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.91.2] - 2026-12-02
+
+Comprehensive fix for Chat and Agentic tool-calling across Gemma 4, Gemma 3,
+Qwen, Llama 3, Mistral, and Merlin.
+
+### Fixed
+
+- **Native tool-calling grammar collision (`EngineToolTemplate.speaksNativeToolCalls`)**:
+  expanded native template recognition beyond LFM2 to Gemma 4 (`<|tool_call>call:`),
+  Qwen3-Coder/3.5, Ministral/Mistral, GPT-OSS/Harmony, DeepSeek V3.2/V4, Kimi K2/K3,
+  Ling 3.0, Cohere2, MiniMax-M3, MiniCPM5, Muse, Functionary, GigaChatV3, Llama 3
+  (`<|python_tag|>`), and dedicated `tool_use` templates so `ToolTurnEnvelope` no
+  longer overrides `llama.cpp`'s specialized parsers or forces ordinary chat turns
+  into tool calls.
+- **Non-tool template chat & tool discipline (`ChatToolsService`, `ChatStore+Streaming`)**:
+  templates without native tool roles (e.g., Gemma 3) now default to unconstrained
+  prose + `<tool_call>` rescue rather than silent JSON-envelope lock-in, inject
+  explicit tool instructions only after tool filtering, strip raw `<tool_call>`
+  markup from rescued chat bubbles, gate `usesCwd` filesystem tools off when no
+  working folder is selected (eliminating accidental `/` root scans), and gate
+  conversation memory tools cleanly.
+- **Model-specific thinking switch & streaming cleanup (`EngineToolTemplate`, `ChatStore+Streaming`)**:
+  only append Qwen3's `\n/no_think` switch to templates that recognize it (instead
+  of polluting Gemma 3 / Gemma 4 prompts), only send thinking kwargs to templates
+  with reasoning support, and split `<|channel>thought...<channel|>` during live
+  streaming flushes.
+- **Turn-budget continuation crash (`ChatStore+Persistence`, `ChatStore+Tools`)**:
+  skip UI-only `"Misión en pausa..."` notices in `requestHistory` and append a
+  user continuation cue when resuming so `common_sampler_init` never sees a bare
+  trailing assistant prefill.
+- **Merlin profiles, wire normalization, verifier, and UI (`ProfileStore`, `LlamaServerActor`, `MerlinVerifier`, `MerlinChatService`, `ChatNative`)**:
+  added `gemma-4`, `gemma-3`, `qwen3`, `llama-3`, and `mistral` profiles; omitted
+  `response_format` on `.rescue`; added wire normalization for non-native templates;
+  disabled thinking in `LlamaVerifierClient` so reasoning models do not exhaust
+  their 256-token verifier budget before emitting `YES`/`NO`; and synced live
+  composer draft state to the Merlin pill (`Run Merlin Task`).
+
 ## [0.91.1] - 2026-11-30
 
 Hotfix release resolving HTTP 400 Jinja template crashes on models without native
