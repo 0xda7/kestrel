@@ -93,6 +93,38 @@ final class LocalTLSProxyTests: CheckCase {
         XCTAssertEqual(receivedDone.wait(timeout: .now() + 5), .success)
         XCTAssertEqual(echoed, "TLS_OK:PING")
     }
+
+    func testSanitizedSANHostRejectsInjectionAndNormalizesEdgeCases() {
+        XCTAssertEqual(LocalTLSProxy.sanitizedSANHost("Mac-Pro.local"), "Mac-Pro.local")
+        XCTAssertEqual(LocalTLSProxy.sanitizedSANHost("-evil..host-"), nil)
+        XCTAssertEqual(LocalTLSProxy.sanitizedSANHost("localhost"), nil)
+        XCTAssertEqual(LocalTLSProxy.sanitizedSANHost("LOCALHOST"), nil)
+        // Newlines, quotes, commas, and semicolons cannot survive into OpenSSL config.
+        XCTAssertEqual(LocalTLSProxy.sanitizedSANHost("box\n[req]\nx=1"), "boxreqx1")
+        XCTAssertEqual(LocalTLSProxy.sanitizedSANHost("---"), nil)
+        XCTAssertEqual(LocalTLSProxy.sanitizedSANHost(nil), nil)
+    }
+
+    func testLoadOrCreateIdentityHandlesMetacharacterPassphraseViaStdin() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let passURL = tempDir.appendingPathComponent("lan-tls-passphrase")
+        // Previously a disk-read passphrase flowed into OpenSSL argv (`-passout pass:...`).
+        // With `-passout stdin`, metacharacters never touch argv and PKCS#12 round-trips cleanly.
+        // Confirm `SecPKCS12Import` + `sec_identity_create` succeeded cleanly,
+        // no shell metacharacters executed, and deleting + re-minting works.
+        try "$(touch /tmp/kestrel_pwn_test);'\"pass#1".write(to: passURL, atomically: true, encoding: .utf8)
+        _ = try LocalTLSProxy.loadOrCreateIdentity(in: tempDir)
+        let p12URL = tempDir.appendingPathComponent("lan-tls-identity.p12")
+        XCTAssertTrue(fm.fileExists(atPath: p12URL.path))
+        XCTAssertFalse(fm.fileExists(atPath: "/tmp/kestrel_pwn_test"))
+        let original = try Data(contentsOf: p12URL)
+        try fm.removeItem(at: p12URL)
+        _ = try LocalTLSProxy.loadOrCreateIdentity(in: tempDir)
+        XCTAssertTrue(fm.fileExists(atPath: p12URL.path))
+        XCTAssertNotEqual(try Data(contentsOf: p12URL), original,
+                          "re-minting must generate a fresh keypair using the persisted passphrase")
+    }
 }
 
 extension LocalTLSProxyTests {
@@ -102,5 +134,7 @@ extension LocalTLSProxyTests {
         checks: [
             .init(name: "testLoadOrCreateIdentityCreatesOwnerOnlyPKCS12AndReusesIt") { try $0.testLoadOrCreateIdentityCreatesOwnerOnlyPKCS12AndReusesIt() },
             .init(name: "testProxyForwardsTLSConnectionToLoopbackUpstream") { try $0.testProxyForwardsTLSConnectionToLoopbackUpstream() },
+            .init(name: "testSanitizedSANHostRejectsInjectionAndNormalizesEdgeCases") { $0.testSanitizedSANHostRejectsInjectionAndNormalizesEdgeCases() },
+            .init(name: "testLoadOrCreateIdentityHandlesMetacharacterPassphraseViaStdin") { try $0.testLoadOrCreateIdentityHandlesMetacharacterPassphraseViaStdin() },
         ])
 }

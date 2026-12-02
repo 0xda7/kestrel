@@ -264,46 +264,94 @@ final class LocalTLSProxy: @unchecked Sendable {
         }
     }
 
+    /// Restricts the optional DNS SAN suffix to safe ASCII hostname characters
+    /// so `Host.current().localizedName` cannot inject OpenSSL config lines or flags.
+    static func sanitizedSANHost(_ rawHost: String?) -> String? {
+        guard let rawHost else { return nil }
+        let filtered = String(rawHost.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") })
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
+        guard !filtered.isEmpty,
+              !filtered.contains(".."),
+              filtered.caseInsensitiveCompare("localhost") != .orderedSame else {
+            return nil
+        }
+        return filtered
+    }
+
     private static func generatePKCS12(to p12URL: URL, passphrase: String) throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kestrel-tls-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let keyURL = tempDir.appendingPathComponent("key.pem")
-        let certURL = tempDir.appendingPathComponent("cert.pem")
-        let rawHost = Host.current().localizedName ?? "kestrel.local"
-        let safeHost = String(rawHost.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") })
         var sanEntries = ["DNS:localhost", "IP:127.0.0.1"]
-        if !safeHost.isEmpty, safeHost != "localhost" {
+        if let safeHost = sanitizedSANHost(Host.current().localizedName) {
             sanEntries.append("DNS:\(safeHost)")
         }
         let san = sanEntries.joined(separator: ",")
+        let cnf = """
+        [req]
+        prompt = no
+        distinguished_name = dn
+        x509_extensions = v3_ext
 
-        try runOpenSSL([
-            "req", "-x509", "-newkey", "rsa:2048",
-            "-keyout", keyURL.path,
-            "-out", certURL.path,
-            "-days", "825", "-nodes",
-            "-subj", "/CN=Kestrel Local AI",
-            "-addext", "subjectAltName=\(san)",
-        ])
+        [dn]
+        CN = Kestrel Local AI
 
-        try runOpenSSL([
-            "pkcs12", "-export",
-            "-inkey", keyURL.path,
-            "-in", certURL.path,
-            "-out", p12URL.path,
-            "-passout", "pass:\(passphrase)",
-        ])
+        [v3_ext]
+        subjectAltName = \(san)
+        """
+        let cnfURL = tempDir.appendingPathComponent("openssl.cnf")
+        try cnf.write(to: cnfURL, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cnfURL.path)
+
+        // All OpenSSL invocations run inside the private 0700 tempDir with
+        // compile-time static literal arguments; user/file paths and the
+        // PKCS#12 passphrase never enter process argv (CWE-078 / CWE-214).
+        try runOpenSSL(
+            workingDirectory: tempDir,
+            arguments: [
+                "req", "-x509", "-newkey", "rsa:2048",
+                "-keyout", "key.pem",
+                "-out", "cert.pem",
+                "-days", "825", "-nodes",
+                "-config", "openssl.cnf",
+            ]
+        )
+
+        let cleanPass = passphrase.replacingOccurrences(of: "\r", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+        try runOpenSSL(
+            workingDirectory: tempDir,
+            arguments: [
+                "pkcs12", "-export",
+                "-inkey", "key.pem",
+                "-in", "cert.pem",
+                "-out", "identity.p12",
+                "-passout", "stdin",
+            ],
+            stdinData: Data((cleanPass + "\n").utf8)
+        )
+
+        let p12Data = try Data(contentsOf: tempDir.appendingPathComponent("identity.p12"))
+        try p12Data.write(to: p12URL, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: p12URL.path)
     }
 
-    private static func runOpenSSL(_ arguments: [String]) throws {
+    private static func runOpenSSL(workingDirectory: URL, arguments: [String], stdinData: Data? = nil) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+        proc.currentDirectoryURL = workingDirectory
         proc.arguments = arguments
         let errPipe = Pipe()
+        if let stdinData {
+            let inPipe = Pipe()
+            proc.standardInput = inPipe
+            inPipe.fileHandleForWriting.write(stdinData)
+            try? inPipe.fileHandleForWriting.close()
+        } else {
+            proc.standardInput = FileHandle.nullDevice
+        }
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = errPipe
         try proc.run()
