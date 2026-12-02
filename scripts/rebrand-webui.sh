@@ -40,6 +40,7 @@ open(bundle, "w", encoding="utf-8").write(src)
 m = json.load(open(manifest, encoding="utf-8"))
 m["name"] = m["short_name"] = "Kestrel"
 m["description"] = "Local AI chat interface. llama.cpp web UI, rebranded for Kestrel."
+m["background_color"] = m["theme_color"] = "#191410"
 json.dump(m, open(manifest, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
 
 # The UI is upstream's work, so credit it where a user can see it.
@@ -65,7 +66,8 @@ PY
 # ico/svg by theme). The iOS splash screens carry upstream's logo and only matter
 # for "add to home screen", so they go, and the service worker manifest is rebuilt
 # to match: a stale precache is what keeps serving the old icon.
-ICON="$ROOT/icon-1024.png"
+ICON="$ROOT/Assets/kestrel-icon-1024.png"
+[ -f "$ICON" ] || ICON="$ROOT/icon-1024.png"
 if [ -f "$ICON" ]; then
     for spec in "apple-touch-icon-180x180.png 180" "pwa-64x64.png 64" "pwa-192x192.png 192" \
                 "pwa-512x512.png 512" "maskable-icon-512x512.png 512"; do
@@ -77,18 +79,22 @@ if [ -f "$ICON" ]; then
     rm -f "$OUT"/apple-splash-*.png
     GLYPH="$ROOT/AppIcon.icon/Assets/glyph.png"
     sips -s format png -z 256 256 "${GLYPH:-$ICON}" --out "$OUT/.icon256.png" >/dev/null
-    python3 - "$OUT" <<'PYICON'
+    python3 - "$OUT" "$ROOT" <<'PYICON'
 import base64, glob, hashlib, os, re, struct, sys, zlib
-out = sys.argv[1]
+out, root = sys.argv[1], sys.argv[2]
 
 png48  = open(os.path.join(out, ".ico48.png"), "rb").read()
 png512 = open(os.path.join(out, ".icon512.png"), "rb").read()
 
 # ICO container around a PNG frame (browsers have read PNG-in-ICO since Vista)
 ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 48, 48, 0, 0, 1, 32, len(png48), 22) + png48
-svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
-       '<image width="512" height="512" href="data:image/png;base64,'
-       + base64.b64encode(png512).decode() + '"/></svg>').encode()
+svg_asset = os.path.join(root, "Assets", "kestrel-icon.svg")
+if os.path.isfile(svg_asset):
+    svg = open(svg_asset, "rb").read()
+else:
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+           '<image width="512" height="512" href="data:image/png;base64,'
+           + base64.b64encode(png512).decode() + '"/></svg>').encode()
 
 for name, blob in [("favicon.ico", ico), ("favicon-dark.ico", ico),
                    ("favicon.svg", svg), ("favicon-dark.svg", svg)]:
@@ -102,57 +108,22 @@ html = re.sub(r'\s*<link[^>]*rel="apple-touch-startup-image"[^>]*>', '', html)
 open(index, "w", encoding="utf-8").write(html)
 
 # The sidebar mark is upstream's logo inlined in the bundle as a template literal.
-png256 = open(os.path.join(out, ".icon256.png"), "rb").read()
 os.remove(os.path.join(out, ".icon256.png"))
 bundle = glob.glob(os.path.join(out, "_app", "immutable", "bundle.*.js"))[0]
 js = open(bundle, encoding="utf-8").read()
-m = re.search(r'`<svg width="512" height="512" viewBox="0 0 512 512" fill="none".*?</svg>\s*`', js, re.S)
+m = re.search(r'`<svg width="(?:512|600)" height="(?:512|600)" viewBox="0 0 (?:512|600) (?:512|600)" fill="none".*?</svg>\s*`', js, re.S)
 if not m:
     raise SystemExit("rebrand: inline logo svg not found in bundle")
-# the glyph asset is padded like an app icon, so crop to its opaque box and scale it
-# to the same optical size upstream's mark had, then paint it with currentColor
-def alpha_box(png):
-    pos, idat, w, h = 8, b"", 0, 0
-    while pos < len(png):
-        ln = struct.unpack(">I", png[pos:pos + 4])[0]
-        typ, data = png[pos + 4:pos + 8], png[pos + 8:pos + 8 + ln]
-        if typ == b"IHDR":
-            w, h = struct.unpack(">II", data[:8])
-        elif typ == b"IDAT":
-            idat += data
-        pos += 12 + ln
-    bpp = 4
-    raw, prev, i, rows = zlib.decompress(idat), bytearray(w * bpp), 0, []
-    for _ in range(h):
-        f = raw[i]; i += 1
-        line = bytearray(raw[i:i + w * bpp]); i += w * bpp
-        for x in range(len(line)):
-            a = line[x - bpp] if x >= bpp else 0
-            b = prev[x]
-            c = prev[x - bpp] if x >= bpp else 0
-            if f == 1: line[x] = (line[x] + a) & 255
-            elif f == 2: line[x] = (line[x] + b) & 255
-            elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
-            elif f == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append(bytes(line)); prev = line
-    xs = [x for y in range(h) for x in range(w) if rows[y][x * 4 + 3] > 16]
-    ys = [y for y in range(h) for x in range(w) if rows[y][x * 4 + 3] > 16]
-    return w, h, min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
-
-sw_px, sh_px, bx, by, bw, bh = alpha_box(png256)
-target = 502.0
-k = target / max(bw, bh)
-ix = (512 - bw * k) / 2 - bx * k
-iy = (512 - bh * k) / 2 - by * k
-ours = ('`<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">'
-        '<defs><mask id="kestrelGlyphMask">'
-        f'<image x="{ix:.1f}" y="{iy:.1f}" width="{sw_px * k:.1f}" height="{sh_px * k:.1f}" '
-        'href="data:image/png;base64,' + base64.b64encode(png256).decode() + '"/>'
-        '</mask></defs>'
-        '<rect width="512" height="512" fill="currentColor" mask="url(#kestrelGlyphMask)"/></svg>`')
+# Use pure vector K-mark geometry; upstream runtime replaces hex fills with currentColor,
+# so rgb(200,86,30) preserves the copper ignition accent while stem/arms track currentColor.
+ours = (
+    '`<svg width="512" height="512" viewBox="132 122 268 268" fill="none" xmlns="http://www.w3.org/2000/svg">'
+    '<rect x="150" y="126" width="62" height="260" rx="6" fill="currentColor"/>'
+    '<polygon points="200,230 332,126 382,126 270,276" fill="currentColor"/>'
+    '<polygon points="200,282 332,386 382,386 270,236" fill="currentColor"/>'
+    '<rect x="201" y="225" width="62" height="62" rx="6" transform="rotate(45 232 256)" fill="rgb(200,86,30)"/>'
+    '</svg>`'
+)
 open(bundle, "w", encoding="utf-8").write(js[:m.start()] + ours + js[m.end():])
 
 sw = os.path.join(out, "sw.js")

@@ -38,7 +38,7 @@ NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
 let canvas = NSRect(x: 0, y: 0, width: W, height: H)
 
 // A safe fallback fill means corrupt or missing art can never yield transparency.
-NSGradient(colors: [srgb(0.09, 0.04, 0.12), srgb(0.12, 0.08, 0.18)])!
+NSGradient(colors: [srgb(0.08, 0.06, 0.05), srgb(0.11, 0.09, 0.07)])!
     .draw(in: canvas, angle: 42)
 if let artwork = NSImage(contentsOfFile: artworkPath) {
     artwork.draw(in: canvas, from: .zero, operation: .sourceOver, fraction: 0.94)
@@ -46,9 +46,9 @@ if let artwork = NSImage(contentsOfFile: artworkPath) {
 
 // A controlled veil keeps Finder labels and the title readable over the art.
 NSGradient(colorsAndLocations:
-    (srgb(0.02, 0.01, 0.04, 0.66), 0.0),
-    (srgb(0.04, 0.02, 0.07, 0.12), 0.48),
-    (srgb(0.02, 0.01, 0.04, 0.58), 1.0)
+    (srgb(0.02, 0.01, 0.01, 0.66), 0.0),
+    (srgb(0.04, 0.03, 0.02, 0.12), 0.48),
+    (srgb(0.02, 0.01, 0.01, 0.58), 1.0)
 )!.draw(in: canvas, angle: -90)
 
 func wash(_ center: CGPoint, radius: CGFloat, color: NSColor, alpha: CGFloat) {
@@ -62,11 +62,11 @@ func wash(_ center: CGPoint, radius: CGFloat, color: NSColor, alpha: CGFloat) {
 
 // Brand light is restrained: the machined hardware artwork remains the hero.
 wash(CGPoint(x: W / 2, y: 150), radius: 285,
-     color: srgb(0.76, 0.30, 0.72), alpha: 0.08)
+     color: srgb(0.78, 0.34, 0.12), alpha: 0.08)
 wash(CGPoint(x: appSlot.x, y: appSlot.y + 2), radius: 112,
-     color: srgb(0.90, 0.37, 0.58), alpha: 0.11)
+     color: srgb(0.78, 0.34, 0.12), alpha: 0.12)
 wash(CGPoint(x: dstSlot.x, y: dstSlot.y + 2), radius: 112,
-     color: srgb(0.58, 0.48, 1.0), alpha: 0.09)
+     color: srgb(0.95, 0.91, 0.85), alpha: 0.07)
 
 // A quiet watermark ties the installer to the app icon without adding clutter.
 if let glyph = NSImage(contentsOfFile: glyphPath) {
@@ -120,8 +120,8 @@ func plate(_ center: CGPoint, accent: NSColor, dashed: Bool = false) {
     NSColor(white: 1, alpha: 0.48).setStroke()
     caption.stroke()
 }
-plate(appSlot, accent: srgb(0.90, 0.37, 0.58))
-plate(dstSlot, accent: srgb(0.69, 0.60, 1.0), dashed: true)
+plate(appSlot, accent: srgb(0.78, 0.34, 0.12))
+plate(dstSlot, accent: srgb(0.95, 0.91, 0.85), dashed: true)
 
 // A dark edge vignette makes the centre feel illuminated and dimensional.
 let vignette = [NSColor(white: 0, alpha: 0).cgColor,
@@ -132,17 +132,17 @@ if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!
                            endCenter: CGPoint(x: W / 2, y: H / 2), endRadius: 430, options: [])
 }
 
-// The luminous arrow echoes the neural ribbon and clearly explains the gesture.
+// The luminous arrow echoes the ignition diamond and clearly explains the gesture.
 let midY = appSlot.y + 1
 let from = NSPoint(x: appSlot.x + 100, y: midY)
 let tip = NSPoint(x: dstSlot.x - 100, y: midY)
 let arrowGlow = NSShadow()
-arrowGlow.shadowColor = srgb(0.86, 0.62, 1.0, 0.52)
+arrowGlow.shadowColor = srgb(0.78, 0.34, 0.12, 0.52)
 arrowGlow.shadowBlurRadius = 7
 arrowGlow.shadowOffset = .zero
 NSGraphicsContext.saveGraphicsState()
 arrowGlow.set()
-srgb(0.93, 0.89, 1.0, 0.82).setStroke()
+srgb(0.95, 0.91, 0.85, 0.88).setStroke()
 let shaft = NSBezierPath()
 shaft.move(to: from)
 shaft.line(to: NSPoint(x: tip.x - 6, y: midY))
