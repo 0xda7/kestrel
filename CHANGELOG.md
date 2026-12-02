@@ -3,6 +3,37 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.0] - 2026-12-02
+
+Security hardening, CI supply-chain tightening, and architecture documentation release.
+
+### Security
+
+- **MCP subprocess environment isolation & frame bounds (`MCPStdioTransport`)**:
+  replaced full host-environment inheritance with a minimal allowlist merged
+  with per-server overrides, capped buffered stdout frames at `4 MiB` (`CWE-770`),
+  and scrubbed logged stderr through `SecretRedactor`.
+- **Release updater integrity & origin pinning (`UpdateChecker`)**:
+  added strict exact-filename + 64-hex SHA-256 validation (`validatedSHA256Checksum`)
+  and restricted GitHub asset/release URLs to `https://` on `github.com`,
+  `api.github.com`, and `*.githubusercontent.com` (`CWE-345`).
+- **LAN TLS proxy resource cap (`LocalTLSProxy`)**:
+  bounded concurrent proxy sessions (`defaultMaxConcurrentConnections = 64`)
+  via atomic admission gating (`CWE-400`).
+- **CI token least privilege & 40-char engine pinning**:
+  scoped `.github/workflows/build.yml` to `contents: read` with `write` only
+  on `release`, and pinned full validated 40-character upstream SHAs in
+  `.github/workflows/bump-engines.yml`.
+
+### Changed & Added
+
+- Enabled Swift 6 `StrictConcurrency` on the `Kestrel` executable target in
+  `Package.swift` and eliminated remaining compiler warnings in `Support.swift`
+  and `ChatToolsService.swift`.
+- Added `SecurityHardeningModernizationTests` (6 regression checks), living
+  `ROADMAP.md`, updated `SECURITY.md`, and Architecture Decision Records in
+  `docs/adr/`.
+
 ## [0.92.1] - 2026-12-02
 
 Prompt-prefill watchdog and GPU auto-fit calibration hotfix.
