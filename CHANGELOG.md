@@ -3,6 +3,24 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.92.1] - 2026-12-02
+
+Prompt-prefill watchdog and GPU auto-fit calibration hotfix.
+
+### Fixed
+
+- **Prefill stall watchdog regression (`ChatStore+Streaming.noteStreamActivity`)**:
+  `prompt_progress` SSE ticks emitted while waiting for the first generated
+  token no longer flip `sawFirstToken` to `true`, keeping the full 180 s
+  prefill budget instead of collapsing to the 30 s inter-token timeout and
+  stopping `llama-server` mid-prompt.
+- **GPU auto-fit calibration (`ServerSettings.solveSafeNgl`, `effectiveNgl`)**:
+  uses actual runtime Metal compute overhead (`0.5 GiB` scaled by `ubatch`)
+  and reserves `reserveGB` before permitting full offload only when
+  `strictPrivateVRAM` is active (eGPU or "VRAM-resident weights"), preserving
+  full `-ngl 99` GPU offload for models that fit cleanly in 8 GiB VRAM (such
+  as Gemma 4 12B Q4_K_M) while continuing to guard oversized dense models.
+
 ## [0.92.0] - 2026-12-02
 
 Durable reliability, memory-safety, sandboxing, and UX hardening release.
