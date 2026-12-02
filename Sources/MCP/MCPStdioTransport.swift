@@ -51,15 +51,56 @@ actor MCPStdioTransport {
         process.standardOutput = stdout
         process.standardError = stderr
 
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = Self.augmentedPath(environment["PATH"])
-        for (key, value) in server.environment { environment[key] = value }
-        process.environment = environment
+        process.environment = Self.sanitizedEnvironment(
+            base: ProcessInfo.processInfo.environment,
+            overrides: server.environment)
 
         let directory = server.workingDirectory.trimmingCharacters(in: .whitespaces)
         if !directory.isEmpty {
             process.currentDirectoryURL = URL(fileURLWithPath: directory)
         }
+    }
+
+    /// Maximum bytes accumulated across incomplete stdout JSON-RPC frames before
+    /// failing closed (CWE-770).
+    static let maxBufferedBytes = 4 * 1024 * 1024
+
+    /// Minimal ambient environment keys propagated to local MCP child processes.
+    /// Everything else (API keys, SSH_AUTH_SOCK, cloud tokens) is stripped
+    /// unless explicitly configured in `server.environment` (CWE-200).
+    static let ambientEnvironmentAllowlist: Set<String> = [
+        "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR",
+        "LANG", "LC_ALL", "LC_CTYPE", "TERM", "__CF_USER_TEXT_ENCODING",
+    ]
+
+    /// Builds a least-privilege environment for an MCP stdio child process:
+    /// only safe session keys from `base`, augmented `PATH`, and explicit
+    /// per-server `overrides`.
+    static func sanitizedEnvironment(base: [String: String],
+                                     overrides: [String: String]) -> [String: String] {
+        var env: [String: String] = [:]
+        for key in ambientEnvironmentAllowlist {
+            if let value = base[key] { env[key] = value }
+        }
+        env["PATH"] = augmentedPath(base["PATH"])
+        for (key, value) in overrides { env[key] = value }
+        return env
+    }
+
+    /// Appends `chunk` to `buffer`, checks `maxBytes`, and drains complete
+    /// newline-delimited frames. Throws when `maxBytes` is exceeded (CWE-770).
+    static func drainLines(buffer: inout Data, chunk: Data,
+                           maxBytes: Int = maxBufferedBytes) throws -> [Data] {
+        guard buffer.count + chunk.count <= maxBytes else {
+            throw MCPError.launchFailed("MCP output exceeded \(maxBytes)-byte frame limit.")
+        }
+        buffer.append(chunk)
+        var lines: [Data] = []
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            lines.append(Data(buffer[buffer.startIndex..<newline]))
+            buffer.removeSubrange(buffer.startIndex...newline)
+        }
+        return lines
     }
 
     private static let extraPaths = ["/opt/homebrew/bin", "/usr/local/bin",
@@ -88,9 +129,12 @@ actor MCPStdioTransport {
         let label = name
         Task.detached(priority: .utility) {
             while case let line = Self.readAvailable(handle, max: 4096), !line.isEmpty {
-                let text = String(decoding: line, as: UTF8.self)
+                let raw = String(decoding: line, as: UTF8.self)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { AppLog.chat.debug("MCP \(label, privacy: .public): \(text, privacy: .public)") }
+                if !raw.isEmpty {
+                    let text = SecretRedactor.url(raw)
+                    AppLog.chat.debug("MCP \(label, privacy: .public): \(text, privacy: .public)")
+                }
             }
         }
         readerTask = Task { await readLoop() }
@@ -116,11 +160,14 @@ actor MCPStdioTransport {
                 Self.readAvailable(handle, max: 65_536)
             }.value
             if chunk.isEmpty { break }
-            buffer.append(chunk)
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = buffer[buffer.startIndex..<newline]
-                buffer = buffer[buffer.index(after: newline)...]
-                deliver(line)
+            do {
+                let lines = try Self.drainLines(buffer: &buffer, chunk: chunk)
+                for line in lines { deliver(line) }
+            } catch {
+                buffer.removeAll()
+                failPending(error)
+                if process.isRunning { process.terminate() }
+                return
             }
         }
         failPending(MCPError.launchFailed("\(name) closed its output."))

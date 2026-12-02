@@ -124,7 +124,7 @@ enum ChatToolsService {
     static func allowAlways(_ name: String) {
         sweepLegacyPermissionsIfNeeded()
         guard name != execShellToolName else { return }
-        sessionAllowed.withLock { $0.insert(name) }
+        _ = sessionAllowed.withLock { $0.insert(name) }
     }
 
     static func revokeAllPermissions() {

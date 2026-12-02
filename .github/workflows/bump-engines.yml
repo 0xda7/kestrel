@@ -24,7 +24,11 @@ jobs:
       - name: Resolve latest llama.cpp commit
         id: upstream
         run: |
-          SHA=$(git ls-remote https://github.com/ggml-org/llama.cpp HEAD | cut -c1-7)
+          SHA=$(git ls-remote https://github.com/ggml-org/llama.cpp HEAD | awk 'NR==1 {print $1}')
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid upstream llama.cpp SHA '$SHA' (expected 40-char hex)"
+            exit 1
+          fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           CURRENT=$(grep -oE 'LLAMA_COMMIT:-[a-f0-9]+' scripts/build-engines.sh | cut -d- -f2)
           echo "current=$CURRENT" >> "$GITHUB_OUTPUT"

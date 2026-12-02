@@ -39,14 +39,23 @@ final class LocalTLSProxy: @unchecked Sendable {
         var stopped = false
     }
 
+    static let defaultMaxConcurrentConnections = 64
+
     let listenPort: UInt16
     let upstreamHost: String
     let upstreamPort: UInt16
+    let maxConcurrentConnections: Int
 
-    init(listenPort: UInt16 = 0, upstreamHost: String = "127.0.0.1", upstreamPort: UInt16) {
+    init(listenPort: UInt16 = 0, upstreamHost: String = "127.0.0.1", upstreamPort: UInt16,
+         maxConcurrentConnections: Int = LocalTLSProxy.defaultMaxConcurrentConnections) {
         self.listenPort = listenPort
         self.upstreamHost = upstreamHost
         self.upstreamPort = upstreamPort
+        self.maxConcurrentConnections = max(1, maxConcurrentConnections)
+    }
+
+    static func shouldAcceptConnection(stopped: Bool, activeCount: Int, limit: Int) -> Bool {
+        !stopped && activeCount < max(1, limit)
     }
 
     /// Starts accepting TLS connections and returns the bound local port.
@@ -151,7 +160,11 @@ final class LocalTLSProxy: @unchecked Sendable {
         }
         let upstream = NWConnection(host: NWEndpoint.Host(upstreamHost), port: port, using: .tcp)
         let accepted = stateLock.withLock { state -> Bool in
-            guard !state.stopped else { return false }
+            guard Self.shouldAcceptConnection(
+                stopped: state.stopped,
+                activeCount: state.activeConnections.count,
+                limit: maxConcurrentConnections
+            ) else { return false }
             state.activeConnections[id] = (client, upstream)
             return true
         }

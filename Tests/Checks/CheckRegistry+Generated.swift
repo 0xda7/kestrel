@@ -103,6 +103,7 @@ enum CheckRegistry {
         ("ToolGrammarRetryTests", ToolGrammarRetryTests.__checkSet),
         ("LocalTLSProxyTests", LocalTLSProxyTests.__checkSet),
         ("ChatAndContextModernizationTests", ChatAndContextModernizationTests.__checkSet),
+        ("SecurityHardeningModernizationTests", SecurityHardeningModernizationTests.__checkSet),
     ]
 }
 

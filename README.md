@@ -437,7 +437,7 @@ Kestrel.app
     └── test-ui/    minimal web chat served by llama-server
 ```
 
-The app manages `llama-server` as a child process and talks to its OpenAI-compatible API. Hardware detection uses `sysctl` + Metal device enumeration; VRAM telemetry comes from IOKit.
+The app manages `llama-server` as a child process and talks to its OpenAI-compatible API. Hardware detection uses `sysctl` + Metal device enumeration; VRAM telemetry comes from IOKit. Architectural and security decisions are documented in [`docs/adr/`](docs/adr/README.md), [`SECURITY.md`](SECURITY.md), and [`ROADMAP.md`](ROADMAP.md).
 
 ## Contributing
 

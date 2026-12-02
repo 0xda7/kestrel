@@ -856,7 +856,7 @@ enum EngineLock {
             var buffer = [CChar](repeating: 0, count: 4096)
             let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
             guard length > 0 else { continue }
-            let path = String(cString: buffer)
+            let path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
 
             // Only processes from a Kestrel bundle are ours to kill. Matched
             // on path components (exact "Kestrel.app" component), not a
@@ -902,8 +902,9 @@ enum EngineLock {
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_ppid == 1 else { continue }
             var buffer = [CChar](repeating: 0, count: 4096)
-            guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { continue }
-            let path = String(cString: buffer)
+            let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+            guard length > 0 else { continue }
+            let path = String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
             guard Self.isKestrelEnginePath(path), path.hasSuffix("/llama-server") else { continue }
             AppLog.app.warning("Reaping stray engine pid \(pid) at \(path)")
             kill(pid, SIGTERM)

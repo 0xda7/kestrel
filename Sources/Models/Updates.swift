@@ -98,14 +98,18 @@ final class UpdateChecker: ObservableObject {
         let remote = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         if Self.isVersion(remote, newerThan: AppInfo.version) {
             latestVersion = remote
-            releaseURL = (obj["html_url"] as? String).flatMap(URL.init(string:))
+            if let pageURL = (obj["html_url"] as? String).flatMap(URL.init(string:)),
+               Self.isTrustedReleaseAssetURL(pageURL) {
+                releaseURL = pageURL
+            }
             if let assets = obj["assets"] as? [[String: Any]] {
                 // Pick the asset matching this bundle's architecture/ISA channel
                 // so arm64, x86_64 AVX2, and x86_64 no-AVX2 stay on separate channels.
                 for asset in assets {
                     guard let name = asset["name"] as? String,
                           let urlString = asset["browser_download_url"] as? String,
-                          let url = URL(string: urlString) else { continue }
+                          let url = URL(string: urlString),
+                          Self.isTrustedReleaseAssetURL(url) else { continue }
                     if Self.matchesDMGAsset(name, noAVX2: AppInfo.isNoAVX2,
                                             isArm64: Self.runningOnArm64) { dmgURL = url }
                     if name == "checksums.txt" { checksumsURL = url }
@@ -122,8 +126,8 @@ final class UpdateChecker: ObservableObject {
         // first detected (CI uploads it after creating the release); refresh
         // before giving up and sending the user to the website.
         if dmgURL == nil { await check() }
-        guard let dmgURL else {
-            if let releaseURL { NSWorkspace.shared.open(releaseURL) }
+        guard let dmgURL, Self.isTrustedReleaseAssetURL(dmgURL) else {
+            if let releaseURL, Self.isTrustedReleaseAssetURL(releaseURL) { NSWorkspace.shared.open(releaseURL) }
             return
         }
         installing = true
@@ -148,7 +152,7 @@ final class UpdateChecker: ObservableObject {
             // doesn't cover this asset, or an unavailable actual hash all
             // abort the install — an unverifiable download never replaces
             // the running app.
-            guard let checksumsURL else {
+            guard let checksumsURL, Self.isTrustedReleaseAssetURL(checksumsURL) else {
                 try? FileManager.default.removeItem(at: dest)
                 installError = "La release no publica checksums; descarga descartada / release publishes no checksums; download discarded"
                 return
@@ -166,7 +170,7 @@ final class UpdateChecker: ObservableObject {
             }
             guard let data = checksumsData,
                   let listing = String(data: data, encoding: .utf8),
-                  let expected = Self.expectedChecksum(in: listing, forDMGBasename: dmgURL.lastPathComponent),
+                  let expected = Self.validatedSHA256Checksum(in: listing, forDMGBasename: dmgURL.lastPathComponent),
                   let actual = await Task.detached(operation: { FileHash.sha256(of: dest) }).value,
                   expected.lowercased() == actual.lowercased() else {
                 // Census W8 Updates:121 (T2-3 chunk F): a download that
@@ -224,6 +228,42 @@ final class UpdateChecker: ObservableObject {
         listing.split(separator: "\n")
             .first(where: { $0.contains(basename) })?
             .split(separator: " ").first.map(String.init)
+    }
+
+    /// Strict release digest verification (CWE-345): matches exact asset
+    /// basename on `shasum -a 256` lines (`<64-hex>  <basename>` or optional
+    /// leading `*` binary mode) and rejects non-SHA-256 tokens or partial
+    /// filename matches.
+    nonisolated static func validatedSHA256Checksum(in listing: String, forDMGBasename basename: String) -> String? {
+        guard !basename.isEmpty else { return nil }
+        for rawLine in listing.split(separator: "\n") {
+            let parts = rawLine.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
+            guard parts.count == 2 else { continue }
+            let digest = String(parts[0])
+            let rawName = String(parts[1].trimmingCharacters(in: .whitespaces))
+            let filename = rawName.hasPrefix("*") ? String(rawName.dropFirst()) : rawName
+            guard filename == basename, isValidSHA256Hex(digest) else { continue }
+            return digest.lowercased()
+        }
+        return nil
+    }
+
+    nonisolated static func isValidSHA256Hex(_ value: String) -> Bool {
+        value.count == 64 && value.unicodeScalars.allSatisfy {
+            ($0.value >= 48 && $0.value <= 57) || // 0-9
+            ($0.value >= 65 && $0.value <= 70) || // A-F
+            ($0.value >= 97 && $0.value <= 102)   // a-f
+        }
+    }
+
+    /// Release downloads and web links are restricted to HTTPS on GitHub or
+    /// GitHub's release object CDN hosts (CWE-345 / CWE-494).
+    nonisolated static func isTrustedReleaseAssetURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(), !host.isEmpty else { return false }
+        return host == "github.com"
+            || host == "api.github.com"
+            || host.hasSuffix(".githubusercontent.com")
     }
 
     /// Mounts the DMG, copies the app bundle into place (the running bundle's

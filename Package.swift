@@ -23,7 +23,8 @@ let package = Package(
                 // passes -enable-testing to test targets, so grant it here
                 // for debug builds (release artifacts are unaffected).
                 + [.unsafeFlags(["-enable-testing"], .when(configuration: .debug))]),
-        .executableTarget(name: "Kestrel", dependencies: ["KestrelCore"], path: "Sources/Main"),
+        .executableTarget(name: "Kestrel", dependencies: ["KestrelCore"], path: "Sources/Main",
+                          swiftSettings: concurrencySettings),
         // Same staged language settings as the app target: the harness is
         // v5-minimal by design (its shims predate v6 checking), and the
         // registry statics are only touched from the runner.
