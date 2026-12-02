@@ -702,7 +702,15 @@ final class MerlinActorSession: @unchecked Sendable {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let session = scripted ? Self.mockSession : Self.urlSession
-        let (data, response) = try await session.data(for: request)
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
+        } catch is CancellationError {
+            throw CancellationError()
+        }
+        try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw LlamaServerActor.ActorError(rung: rung, suspectedResultHallucination: false,

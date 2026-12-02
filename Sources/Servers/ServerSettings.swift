@@ -577,7 +577,7 @@ struct ServerSettings {
         let effCacheTypeV = effectiveKV.v
         var args = [
             "-m", modelPath,
-            "-ngl", String(ngl),
+            "-ngl", String(effectiveNgl),
             "-c", String(resolvedCtx),
             "-t", String(threads),
             "-fa", faValue,
@@ -751,6 +751,59 @@ struct ServerSettings {
             value /= 2
         }
         return value
+    }
+
+    /// Computes a VRAM-safe GPU layer count when full offload (`requestedNgl >= 99`)
+    /// is requested on a dense model (or MoE with `ncmoe == 0`) whose weights +
+    /// KV + compute + projector + reserve exceed available GPU VRAM. Explicit
+    /// partial values (`requestedNgl < 99`) and models that fit are preserved.
+    nonisolated static func solveSafeNgl(requestedNgl: Int, totalLayers: Int,
+                                         vramGB: Double, reserveGB: Double,
+                                         weightsGB: Double, projectorGB: Double,
+                                         kvPerToken: Double, ctx: Int, ubatch: Int,
+                                         isMoE: Bool, ncmoe: Int) -> Int {
+        guard requestedNgl >= 99, totalLayers > 0, vramGB > 0, weightsGB > 0,
+              !(isMoE && ncmoe > 0) else { return requestedNgl }
+        let kvGB = kvPerToken > 0 ? (kvPerToken * Double(ctx) / 1_073_741_824) : 0
+        let overheadGB = 0.9 + ubatchComputeBufferGB(ubatch) + projectorGB + kvGB
+        let availableForWeightsGB = vramGB - reserveGB - overheadGB
+        guard weightsGB > availableForWeightsGB else { return requestedNgl }
+        let ratio = max(0.0, availableForWeightsGB / weightsGB)
+        return max(0, min(totalLayers, Int(floor(Double(totalLayers) * ratio))))
+    }
+
+    /// GPU layers passed to `llama-server` (`ngl` unless full offload would
+    /// overcommit discrete GPU VRAM, in which case layers are bounded safely).
+    var effectiveNgl: Int {
+        guard ngl >= 99, !modelPath.isEmpty, !routerMode else { return ngl }
+        let selectedIndices = selectedGPUIndices
+        let gpus = ServerController.availableGPUs().filter { selectedIndices.contains($0.index) }
+        let totalVRAMMB = gpus.reduce(0) { $0 + $1.vramMB }
+        guard totalVRAMMB > 0 else { return ngl }
+        let totalLayers = Int(Self.ggufUInt32("block_count", at: modelPath) ?? 0)
+        guard totalLayers > 0, let weightsBytes = GGUFFile.totalSize(at: modelPath) else { return ngl }
+        let weightsGB = Double(weightsBytes) / 1_073_741_824
+        var projectorGB = 0.0
+        if loadVision, let mmproj = Self.mmprojPath(forModel: modelPath), !Self.projectorNeedsCPU(mmproj),
+           let projSize = (try? FileManager.default.attributesOfItem(atPath: mmproj)[.size] as? NSNumber)?.doubleValue {
+            projectorGB = projSize / 1_073_741_824
+        }
+        let kv = effectiveCacheTypes
+        let kvPerToken = ModelSpec.kvBytesPerToken(atPath: modelPath) * Self.kvScale(k: kv.k, v: kv.v)
+        let reserveTotalGB = Double(vramReserveMB * max(1, gpus.count)) / 1024
+        return Self.solveSafeNgl(
+            requestedNgl: ngl,
+            totalLayers: totalLayers,
+            vramGB: Double(totalVRAMMB) / 1024,
+            reserveGB: reserveTotalGB,
+            weightsGB: weightsGB,
+            projectorGB: projectorGB,
+            kvPerToken: kvPerToken,
+            ctx: resolvedCtx,
+            ubatch: effectiveUbatch ?? Self.engineDefaultUbatch,
+            isMoE: Self.modelIsMoE(at: modelPath),
+            ncmoe: ncmoe
+        )
     }
 
     /// Whether this configuration's micro-batch would push weights + KV +

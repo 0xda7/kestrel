@@ -419,26 +419,39 @@ enum ChatToolsService {
            let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             return value
         }
-        // Second: single-quote normalization (keys and values), still
-        // string-aware: quotes inside double-quoted strings are untouched.
+        // Second: single-quote normalization (keys and values), string-aware
+        // with distinct tracking for `"` vs `'` delimiters so apostrophes inside
+        // double-quoted values (`"don't"`) pass through untouched while single-
+        // quoted JSON keys/values (`{'msg': 'say "hi"'}`) normalize safely.
         var fixed = ""
         fixed.reserveCapacity(out.count)
-        inString = false
+        var openQuote: Character? = nil
         escaped = false
         for ch in out {
-            if inString {
-                fixed.append(ch)
-                if escaped { escaped = false } else if ch == "\\" { escaped = true } else if ch == "'" { fixed.removeLast(); fixed.append("\""); inString = false }
+            if let opener = openQuote {
+                if escaped {
+                    fixed.append(ch)
+                    escaped = false
+                    continue
+                }
+                if ch == "\\" {
+                    fixed.append(ch)
+                    escaped = true
+                    continue
+                }
+                if ch == opener {
+                    fixed.append("\"")
+                    openQuote = nil
+                } else if opener == "'", ch == "\"" {
+                    fixed.append("\\\"")
+                } else {
+                    fixed.append(ch)
+                }
                 continue
             }
-            if ch == "\"" {
-                inString = true
-                fixed.append(ch)
-                continue
-            }
-            if ch == "'" {
+            if ch == "\"" || ch == "'" {
+                openQuote = ch
                 fixed.append("\"")
-                inString = true
                 escaped = false
                 continue
             }

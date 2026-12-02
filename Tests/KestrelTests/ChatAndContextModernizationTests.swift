@@ -217,6 +217,33 @@ final class ChatAndContextModernizationTests: CheckCase {
 
         XCTAssertTrue(ChatStore.agentDisciplinePrompt.contains("answer directly in plain text without calling any tool"))
     }
+
+    func testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl() {
+        // 6.6 GB Gemma 4 12B on 8 GB VRAM with 1 GB reserve + KV + compute + projector: must clamp < 48 layers.
+        let safe12B = ServerSettings.solveSafeNgl(
+            requestedNgl: 99, totalLayers: 48,
+            vramGB: 8.0, reserveGB: 1.0, weightsGB: 6.6, projectorGB: 0.16,
+            kvPerToken: 100_000, ctx: 32768, ubatch: 512, isMoE: false, ncmoe: 0)
+        XCTAssertLessThan(safe12B, 48)
+        XCTAssertGreaterThan(safe12B, 0)
+
+        // 2.3 GB Gemma 3 4B fits comfortably inside 8 GB VRAM -> preserves 99.
+        let safe4B = ServerSettings.solveSafeNgl(
+            requestedNgl: 99, totalLayers: 34,
+            vramGB: 8.0, reserveGB: 1.0, weightsGB: 2.3, projectorGB: 0.8,
+            kvPerToken: 65_536, ctx: 8192, ubatch: 512, isMoE: false, ncmoe: 0)
+        XCTAssertEqual(safe4B, 99)
+
+        // MoE with ncmoe > 0 and explicit partial ngl (< 99) stay verbatim.
+        XCTAssertEqual(ServerSettings.solveSafeNgl(
+            requestedNgl: 99, totalLayers: 40, vramGB: 8.0, reserveGB: 1.0,
+            weightsGB: 12.0, projectorGB: 0, kvPerToken: 65_536, ctx: 8192, ubatch: 512,
+            isMoE: true, ncmoe: 24), 99)
+        XCTAssertEqual(ServerSettings.solveSafeNgl(
+            requestedNgl: 24, totalLayers: 48, vramGB: 8.0, reserveGB: 1.0,
+            weightsGB: 6.6, projectorGB: 0, kvPerToken: 65_536, ctx: 8192, ubatch: 512,
+            isMoE: false, ncmoe: 0), 24)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -231,5 +258,6 @@ extension ChatAndContextModernizationTests {
             .init(name: "testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation") { try $0.testNonToolTemplateHistoryFoldsToolCallsAndEnforcesAlternation() },
             .init(name: "testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole") { $0.testEngineToolTemplateDetectsGemma3AsNonToolRoleAndQwenAsToolRole() },
             .init(name: "testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText") { $0.testPauseNoticeSkippedAndRescuedToolCallsStrippedFromDisplayText() },
+            .init(name: "testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl") { $0.testSolveSafeNglClampsOversizedDenseModelAndPreservesFittingOrExplicitNgl() },
         ])
 }

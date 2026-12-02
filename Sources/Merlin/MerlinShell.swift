@@ -66,6 +66,10 @@ public enum MerlinShell {
 
         public init() {}
 
+        /// Policy gate: when true, refuse `shell_run` unless OS-level seatbelt
+        /// confinement is active (fail-closed instead of regex screening).
+        public var requireOSConfinement: Bool = false
+
         /// PATH/HOME/TMPDIR/LANG/LC_ALL — the same allowlist shape the eval
         /// harness uses, so kernel and harness sandboxes stay comparable.
         public static let defaultEnvironment: [String: String] = [
@@ -287,6 +291,11 @@ public enum MerlinShell {
                            ledgerFileName: String = "merlin-ledger.jsonl",
                            configuration: Configuration = Configuration()) async throws -> Outcome {
         let mode = probe()
+        if configuration.requireOSConfinement && mode != .seatbelt {
+            throw MerlinRetry.ToolError(
+                classification: .permanent,
+                message: "OS seatbelt confinement is required by policy but unavailable on this host; refusing uncontained shell_run")
+        }
         switch mode {
         case .seatbelt:
             try screenCommand(command, ledgerFileName: ledgerFileName)
@@ -294,18 +303,72 @@ public enum MerlinShell {
             try screenCommandFallback(command, workspaceRoot: workspaceRoot,
                                       ledgerFileName: ledgerFileName)
         }
-        return await MerlinProcessQueue.yield(work: {
-            Self.runBlocking(command: command, workspaceRoot: workspaceRoot,
-                             configuration: configuration, mode: mode)
-        })
+        let processBox = ActiveProcessBox()
+        return await withTaskCancellationHandler {
+            await MerlinProcessQueue.yield(work: {
+                Self.runBlocking(command: command, workspaceRoot: workspaceRoot,
+                                 configuration: configuration, mode: mode,
+                                 processBox: processBox)
+            })
+        } onCancel: {
+            processBox.cancelAndTerminate()
+        }
     }
 
-    /// Blocking core. Bounded by `timeout` (group SIGTERM → group SIGKILL);
-    /// output is drained concurrently so a chatty command cannot deadlock
-    /// the pipe buffers; the drain is bounded by a 2 s post-exit deadline
-    /// so a stuck descriptor holder can never wedge the run.
+    /// Thread-safe handle to the currently spawned shell process group so Swift
+    /// Task cancellation can preempt an in-flight shell command immediately.
+    private final class ActiveProcessBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pid: pid_t?
+        private var groupID: pid_t?
+        private var cancelled = false
+
+        func markIfCancelled() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func register(pid: pid_t, groupID: pid_t) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            self.pid = pid
+            self.groupID = groupID
+            return cancelled
+        }
+
+        func cancelAndTerminate() {
+            lock.lock()
+            cancelled = true
+            let p = pid
+            let g = groupID
+            lock.unlock()
+            guard let p, let g else { return }
+            kill(-g, SIGTERM)
+            kill(p, SIGTERM)
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) {
+                kill(-g, SIGKILL)
+                kill(p, SIGKILL)
+            }
+        }
+    }
+
+    /// Blocking core. Bounded by `timeout` (group SIGTERM → group SIGKILL) and
+    /// Swift Task cancellation; output is drained concurrently so a chatty
+    /// command cannot deadlock the pipe buffers; the drain is bounded by a 2 s
+    /// post-exit deadline so a stuck descriptor holder can never wedge the run.
     static func runBlocking(command: String, workspaceRoot: String,
                             configuration: Configuration, mode: ConfinementMode) -> Outcome {
+        runBlocking(command: command, workspaceRoot: workspaceRoot,
+                    configuration: configuration, mode: mode, processBox: nil)
+    }
+
+    private static func runBlocking(command: String, workspaceRoot: String,
+                                    configuration: Configuration, mode: ConfinementMode,
+                                    processBox: ActiveProcessBox?) -> Outcome {
+        if processBox?.markIfCancelled() == true {
+            return Outcome(exitCode: nil, timedOut: true, stdout: "", stderr: "cancelled", confinement: mode)
+        }
         // Workspace scratch: HOME and TMPDIR for the child. Both live under
         // the workspace so `~` expansion stays inside the writable boundary
         // in both confinement modes.
@@ -332,6 +395,12 @@ public enum MerlinShell {
             return Outcome(exitCode: nil, timedOut: false, stdout: "",
                            stderr: "failed to launch \(invocation.executable): \(error)",
                            confinement: mode)
+        }
+        if processBox?.register(pid: child.pid, groupID: child.groupID) == true {
+            kill(-child.groupID, SIGKILL)
+            kill(child.pid, SIGKILL)
+            _ = MerlinProcessGroup.waitpidBlocking(child.pid)
+            return Outcome(exitCode: nil, timedOut: true, stdout: "", stderr: "cancelled", confinement: mode)
         }
 
         final class OutputBox: @unchecked Sendable {

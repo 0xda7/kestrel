@@ -351,6 +351,9 @@ public final class MerlinKernel: @unchecked Sendable {
     public func run(actor: any MerlinActor) async -> MerlinOutcome {
         var turn = 0
         while turn < configuration.maxTurns {
+            if Task.isCancelled {
+                return cancelledOutcome(turn: turn)
+            }
             turn += 1
             emit(.turnStarted(turn: turn))
             var digest = ledger.digest(goal: spine.goal, maxLines: configuration.digestMaxLines)
@@ -366,6 +369,9 @@ public final class MerlinKernel: @unchecked Sendable {
             do {
                 batch = try await actor.toolCalls(prompt: prompt, turn: turn)
             } catch {
+                if error is CancellationError || Task.isCancelled {
+                    return cancelledOutcome(turn: turn)
+                }
                 // Parse-class actor failures — the server answered but the
                 // completion carried no usable tool call — are model
                 // behavior, not machinery death: the same class of
@@ -596,6 +602,17 @@ public final class MerlinKernel: @unchecked Sendable {
                                     summary: "stopped at the turn budget (\(configuration.maxTurns) turns) without task_done",
                                     turnsUsed: min(turn, configuration.maxTurns),
                                     maxTurns: configuration.maxTurns)
+        emit(.completed(outcome))
+        return outcome
+    }
+
+    private func cancelledOutcome(turn: Int) -> MerlinOutcome {
+        let message = "cancelled by the operator"
+        try? ledger.append(turn: turn, kind: .blocker, key: "actor", text: "actor failed: \(message)")
+        try? ledger.append(turn: turn, kind: .result, key: "actor", text: "run cancelled by the operator")
+        emit(.blocker(text: message))
+        let outcome = MerlinOutcome(status: .failed, summary: message,
+                                    turnsUsed: turn, maxTurns: configuration.maxTurns)
         emit(.completed(outcome))
         return outcome
     }

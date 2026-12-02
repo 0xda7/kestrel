@@ -154,6 +154,8 @@ enum SettingsKeys {
     /// external memory server already covers the job and the model mixes the two.
     static let memoryToolsEnabled = "memoryToolsEnabled"
 
+    /// Active agent runtime for chat ("classic" or "merlin").
+    static let chatAgentEngine = "chatAgentEngine"
     /// Models whose template accepts tools but that write the call in the wrong shape: the
     /// engine rejects it and the turn dies, so they stop being offered any tool.
     static let toolsUnsupportedModels = "toolsUnsupportedModels"
@@ -382,6 +384,7 @@ enum SettingsKeys {
         chatAutoCompact, chatCompactionTrigger, chatCompactionKeepTailFraction,
         chatResponseMarginTokens, chatCompactionSummaryMaxTokens, chatCompactionSummarizeTemp,
         chatCompactionMinTailMessages, chatRecallMaxResults, chatRecallMaxCharacters,
+        chatAgentEngine,
         chatToolResultMaxTokens, chatToolResultMinTokens, chatShowSystemMessage, smoothTyping,
         // Census W7-5/W7-6 + the A2 law (T3-2): the video/upscaler/bench
         // tunables and the remaining functional keys join reset+archive —

@@ -17,20 +17,12 @@
 import Foundation
 import SwiftUI
 
-// MARK: - Settings key (declared here on purpose)
+// MARK: - Settings key alias (canonical key lives in SettingsKeys)
 
-/// Persisted key for the chat agent-engine toggle. NOT declared in
-/// App/Support.swift: that file is outside this slice's writable set, and
-/// the two self-enforcing settings laws (SettingsCompletenessTests,
-/// SettingsUsageLintTests) both PARSE Support.swift's SettingsKeys block as
-/// their source of truth — a constant declared anywhere else would evade
-/// them either way. Declaring the constant beside its only two readers (the
-/// picker and this service) keeps every reader on one symbol. If Merlin's
-/// default ever flips to ON (an operator-approved moment), the key should
-/// move to SettingsKeys with its reset-list decision made explicitly.
 enum MerlinChatKeys {
-    /// Raw value of `MerlinAgentEngine`. Default classic per AMENDMENT 3.
-    static let chatAgentEngine = "chatAgentEngine"
+    /// Canonical key in `SettingsKeys` so Reset All Settings and archive
+    /// export/import cover the selected agent engine.
+    static let chatAgentEngine = SettingsKeys.chatAgentEngine
 }
 
 /// Which agent engine the chat runs. Raw-value persisted exactly like
@@ -84,14 +76,10 @@ enum MerlinRunEvent: Equatable {
 
 /// Kernel-visible cancellation wrapper around the real actor.
 ///
-/// THE CLEAN SEAM, answered from the kernel source: `MerlinKernel.run(actor:)`
-/// has no cancellation parameter, no Task.isCancelled check, and no abort
-/// flag (kernel-2/kernel-3 shape, 2026-11-15). The honest implementation
-/// wraps the actor: once cancelled it refuses the NEXT `toolCalls` call with
-/// a distinguishable error, so the kernel ends the run as `.failed` with the
-/// message below and the service folds that into the outcome card. A
-/// mid-flight model completion or tool execution is NOT interrupted — a
-/// documented limitation of this slice, stated in the UI help text too.
+/// Pairs a turn-boundary refusal flag with Swift Task cancellation so
+/// calling `cancel()` both stops scheduling subsequent turns and preempts
+/// in-flight HTTP requests (`MerlinActorSession.transmit`) and active
+/// shell process groups (`MerlinShell.run`).
 final class MerlinCancellableActor: MerlinActorWithFeedback, @unchecked Sendable {
     private let base: any MerlinActor
     private let lock = NSLock()
@@ -195,6 +183,7 @@ final class MerlinChatService: ObservableObject {
     @Published private(set) var isRunning = false
 
     private var cancellable: MerlinCancellableActor?
+    private var loopTask: Task<Void, Never>?
     private var onCancelWakeup: (() -> Void)?
 
     /// The polling loop's hard wall guard (N3 close-out). Far above any
@@ -353,6 +342,7 @@ final class MerlinChatService: ObservableObject {
         defer {
             isRunning = false
             cancellable = nil
+            loopTask = nil
         }
 
         // The user goal enters the transcript as a normal user message first
@@ -384,6 +374,7 @@ final class MerlinChatService: ObservableObject {
             box.store(result)
             wakeContinuation.yield(())
         }
+        loopTask = loop
         let heartbeat = Task.detached(priority: .utility) {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
@@ -473,16 +464,13 @@ final class MerlinChatService: ObservableObject {
                                 outcome: outcomeMessage)
     }
 
-    /// Cancels the in-flight run. Honest semantics: the gate flips now; the
-    /// kernel observes it at the NEXT turn boundary and ends the run as a
-    /// failure with the cancelled message. A mid-flight completion or tool
-    /// execution is not interrupted at the kernel — but the service's
-    /// polling loop (SECURITY wave 2) no longer waits forever: a cancelled
-    /// flag flips through even when no boundary ever comes, taking the run
-    /// over client-side with the "run did not return" outcome, so Stop
-    /// ALWAYS ends the wait in bounded time (≤ ~100 ms).
+    /// Cancels the in-flight run preemptively: flips the actor turn gate,
+    /// cancels the detached kernel Task (aborting active HTTP requests via
+    /// `URLSession` and active shell process groups via `SIGTERM`/`SIGKILL`),
+    /// and wakes the observer loop immediately.
     func cancel() {
         cancellable?.cancel()
+        loopTask?.cancel()
         onCancelWakeup?()
     }
 

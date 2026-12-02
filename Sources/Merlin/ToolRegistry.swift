@@ -559,11 +559,10 @@ public final class MerlinToolRegistry: @unchecked Sendable {
         }
     }
 
-    /// `js_eval`: fresh host-free JavaScriptCore context per evaluation
-    /// (`MerlinJS`), 100 KB script cap, 10 s watchdog wall clock — a script
-    /// exceeding it is abandoned and reported as a timeout error (the
-    /// pre-hardening version blocked the run forever; see `MerlinJS`'s
-    /// documented residual limitation).
+    /// `js_eval`: runs JavaScript inside an isolated `jsc` subprocess
+    /// (`MerlinJS`), enforcing a 100 KB script cap, 10 s wall-clock deadline,
+    /// and immediate `SIGKILL` teardown on timeout so infinite loops or
+    /// runaway allocations are terminated at the OS process boundary.
     private static func jsEval() -> Tool {
         Tool(name: "js_eval", schema: schema(for: "js_eval"),
              description: MerlinJS.modelFacingDescription()) { argsJSON, _ in

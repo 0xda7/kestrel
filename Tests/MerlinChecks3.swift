@@ -1576,6 +1576,44 @@ final class MerlinChecks3: CheckCase {
         XCTAssertEqual(payload["thinking_budget_tokens"] as? Int, 0)
     }
 
+    func testShellRunRequireOSConfinementFailsClosedUnderScreeningMode() async throws {
+        MerlinShell.setProbeOverride(.screening)
+        defer { MerlinShell.setProbeOverride(nil) }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("merlin-failclosed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var config = MerlinShell.Configuration()
+        config.requireOSConfinement = true
+        do {
+            _ = try await MerlinShell.run(command: "echo hi", workspaceRoot: dir.path, configuration: config)
+            XCTFail("expected fail-closed refusal when OS confinement is unavailable")
+        } catch let err as MerlinRetry.ToolError {
+            XCTAssertEqual(err.classification, .permanent)
+            XCTAssertTrue(err.message.contains("seatbelt"), err.message)
+        }
+    }
+
+    func testShellRunPreemptsActiveSubprocessOnTaskCancellation() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("merlin-cancel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let started = Date()
+        let task = Task {
+            try await MerlinShell.run(command: "sleep 30", workspaceRoot: dir.path)
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        let outcome = try await task.value
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertLessThan(elapsed, 4.0, "cancelling shell_run must preempt sleep 30 immediately (took \(elapsed)s)")
+        XCTAssertFalse(outcome.ok)
+    }
+
     // MARK: - Registration
 
     @MainActor static let __checkSet = CheckSet(
@@ -1647,6 +1685,8 @@ final class MerlinChecks3: CheckCase {
             .init(name: "testVerifierMechanicalCommandGateAndNonEmptyArtifact") { try await $0.testVerifierMechanicalCommandGateAndNonEmptyArtifact() },
             .init(name: "testLlamaServerActorSendsBearerAuthorizationHeaderWhenConfigured") { try await $0.testLlamaServerActorSendsBearerAuthorizationHeaderWhenConfigured() },
             .init(name: "testLlamaVerifierDisablesThinkingToPreventBudgetStarvation") { try $0.testLlamaVerifierDisablesThinkingToPreventBudgetStarvation() },
+            .init(name: "testShellRunRequireOSConfinementFailsClosedUnderScreeningMode") { try await $0.testShellRunRequireOSConfinementFailsClosedUnderScreeningMode() },
+            .init(name: "testShellRunPreemptsActiveSubprocessOnTaskCancellation") { try await $0.testShellRunPreemptsActiveSubprocessOnTaskCancellation() },
         ])
 }
 

@@ -82,6 +82,15 @@ final class ToolArgumentsRepairTests: CheckCase {
             }
         }
     }
+
+    func testMixedDoubleAndSingleQuotesPreserveApostrophesInsideDoubleQuotes() throws {
+        let mixed = try ChatToolsService.parseArguments("{\"msg\": \"don't stop\", 'count': 2}")
+        XCTAssertEqual(mixed["msg"] as? String, "don't stop")
+        XCTAssertEqual(mixed["count"] as? Int, 2)
+
+        let innerDouble = try ChatToolsService.parseArguments("{'msg': 'say \"hi\"'}")
+        XCTAssertEqual(innerDouble["msg"] as? String, "say \"hi\"")
+    }
 }
 
 // MARK: - Generated registration (port from XCTest)
@@ -98,6 +107,7 @@ extension ToolArgumentsRepairTests {
             .init(name: "testWhitespaceOnlyBlobMeansNoArguments") { try $0.testWhitespaceOnlyBlobMeansNoArguments() },
             .init(name: "testCommentOnlyBlobStillThrows") { $0.testCommentOnlyBlobStillThrows() },
             .init(name: "testUnrepairableBlobThrowsInvalidResponse") { $0.testUnrepairableBlobThrowsInvalidResponse() },
+            .init(name: "testMixedDoubleAndSingleQuotesPreserveApostrophesInsideDoubleQuotes") { try $0.testMixedDoubleAndSingleQuotesPreserveApostrophesInsideDoubleQuotes() },
         ]
     )
 }
