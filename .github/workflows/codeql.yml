@@ -8,6 +8,7 @@ on:
       - "Tests/**/*.swift"
       - "Package.swift"
       - "Package.resolved"
+      - ".github/workflows/codeql.yml"
   pull_request:
     branches: [main, master]
     paths:
@@ -15,6 +16,7 @@ on:
       - "Tests/**/*.swift"
       - "Package.swift"
       - "Package.resolved"
+      - ".github/workflows/codeql.yml"
   schedule:
     - cron: "30 6 * * 1"
   workflow_dispatch:
@@ -30,7 +32,7 @@ concurrency:
 jobs:
   analyze:
     name: Analyze Swift
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -43,7 +45,7 @@ jobs:
           build-mode: manual
 
       - name: Build
-        run: swift build --target KestrelCore
+        run: swift build -j 2 --target KestrelCore
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4

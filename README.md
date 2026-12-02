@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Assets/kestrel-logo.svg" alt="Kestrel AI Engine" width="460">
+<img src="Assets/kestrel-logo.png" alt="Kestrel AI Engine" width="460">
 
 # Kestrel
 

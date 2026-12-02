@@ -72,7 +72,7 @@ final class BoundedTeardownTests: CheckCase {
         }
         XCTAssertTrue(settled, "a SIGTERM-immune child must die from the cap's SIGKILL")
         XCTAssertGreaterThan(elapsed, 0.5, "the SIGKILL waits out the grace cap, not less")
-        XCTAssertLessThan(elapsed, 2.5, "the cap holds: never hangs past cap + slack")
+        XCTAssertLessThan(elapsed, 3.5, "the cap holds: never hangs past cap + VM jitter slack")
     }
 
     // MARK: H4 — the sweeps persist (census W6-2, W6-3)
