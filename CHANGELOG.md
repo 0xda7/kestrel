@@ -3,6 +3,29 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.6] - 2026-12-03
+
+Inkling 2 (`inkling2` / `inkling2_loop`) engine support, tool-calling compatibility, and automatic capability cache invalidation.
+
+### Added
+
+- **Inkling 2 & Inkling 2 Mini engine support (`patches/llama/0102-inkling2-loop.patch`)**:
+  backported `inkling2` and `inkling2_loop` architectures (including looped core layers,
+  relative-position attention bias, SiTU MoE gating, and Inkling PEG chat/tool parser)
+  onto Kestrel's vendored `llama.cpp`, plus `tojson(sort_keys=true)`, CPU row-strided
+  `SCALE` support, looped shared-weight op-offload guards, and F32 accumulator precision
+  (`GGML_PREC_F32`) for externally scaled Inkling MoE experts.
+- **Inkling native tool template detection (`EngineToolTemplate`)**:
+  recognized `<|message_user|>` + `<|content_image|>` templates in `speaksNativeToolCalls`
+  so native tool calls bypass the fallback JSON envelope wrapper.
+
+### Fixed
+
+- **Engine binary architecture cache invalidation (`ServerSettings+Capabilities`)**:
+  keyed `unsupportedArchModels` entries by the `llama-server` binary's size and
+  modification timestamp so rebuilding or updating Kestrel clears stale unknown-architecture
+  refusals automatically.
+
 ## [0.93.5] - 2026-12-02
 
 Merlin activation/usability fixes, clear folder-gating UX in Chat Tools, and Qwopus3.5/local tool-call hardening.
