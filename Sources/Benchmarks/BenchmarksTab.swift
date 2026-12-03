@@ -16,7 +16,6 @@ struct BenchmarksView: View {
     @EnvironmentObject var bench: BenchmarkController
     @EnvironmentObject var server: ServerController
     @EnvironmentObject var models: ModelStore
-    @EnvironmentObject var loc: Localizer
     @EnvironmentObject var profileStore: ProfileStore
 
     /// Local run configuration — seeded from the saved settings but edited here
@@ -72,21 +71,20 @@ struct BenchmarksView: View {
                 }
             }
         }
-        .alert(loc.t("Guardar como perfil", "Save as profile"),
+        .alert("Save as profile",
                isPresented: Binding(get: { savingResult != nil },
                                     set: { if !$0 { savingResult = nil } })) {
-            TextField(loc.t("Nombre del perfil", "Profile name"), text: $newProfileName)
-            Button(loc.t("Guardar", "Save")) {
+            TextField("Profile name", text: $newProfileName)
+            Button("Save") {
                 if let r = savingResult, var p = r.profile {
                     p.name = newProfileName.trimmingCharacters(in: .whitespaces)
                     if !p.name.isEmpty { profileStore.add(p) }
                 }
                 savingResult = nil
             }
-            Button(loc.t("Cancelar", "Cancel"), role: .cancel) { savingResult = nil }
+            Button("Cancel", role: .cancel) { savingResult = nil }
         } message: {
-            Text(loc.t("Se guarda la configuración completa de esta corrida. Aparecerá en Ajustes → Perfiles.",
-                       "Saves this run's full configuration. It will appear in Settings → Profiles."))
+            Text("Saves this run's full configuration. It will appear in Settings → Profiles.")
         }
         .overlay(alignment: .bottom) {
             if let msg = appliedToast {
@@ -114,10 +112,9 @@ struct BenchmarksView: View {
                 HStack(spacing: 12) {
                     SectionGlyph(systemName: "person.3")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(loc.t("Compartir con la comunidad", "Share with the community"))
+                        Text("Share with the community")
                             .font(.title3.weight(.semibold))
-                        Text(loc.t("Publica una medición verificable en northlatchlabs.com/kestrel",
-                                   "Publish a verifiable measurement on northlatchlabs.com/kestrel"))
+                        Text("Publish a verifiable measurement on northlatchlabs.com/kestrel")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -125,7 +122,7 @@ struct BenchmarksView: View {
                         Image(systemName: "xmark")
                     }
                     .buttonStyle(GlassIconButtonStyle())
-                    .iconHelp(loc.t("Cerrar", "Close"))
+                    .iconHelp("Close")
                 }
                 .padding(18)
                 Divider()
@@ -143,8 +140,8 @@ struct BenchmarksView: View {
     // MARK: run card
 
     private var engineName: String {
-        if cfg.serverBinary == ServerSettings.defaultBinary { return loc.t("Integrado", "Bundled") }
-        return loc.t("Externo", "External")
+        if cfg.serverBinary == ServerSettings.defaultBinary { return "Bundled" }
+        return "External"
     }
 
     private var isMoEModel: Bool {
@@ -178,11 +175,10 @@ struct BenchmarksView: View {
 
     private var benchLogButton: some View {
         Button { revealInFinder(file: bench.benchLogURL, folder: bench.benchLogDirectory) } label: {
-            Label(loc.t("Logs en Finder", "Logs in Finder"), systemImage: "folder").font(.caption)
+            Label("Logs in Finder", systemImage: "folder").font(.caption)
         }
         .buttonStyle(.borderless).foregroundStyle(.secondary)
-        .help(loc.t("Abre la carpeta con el registro completo de cada benchmark (header + salida), para compartir o depurar tras un cuelgue. Se conservan ~30 días.",
-                    "Opens the folder with each benchmark's full log (header + output), for sharing or debugging after a freeze. Kept ~30 days."))
+        .help("Opens the folder with each benchmark's full log (header + output), for sharing or debugging after a freeze. Kept ~30 days.")
     }
 
     private var cardAccessories: some View {
@@ -191,39 +187,39 @@ struct BenchmarksView: View {
 
     private var inheritanceLabel: String {
         if let id = selectedProfile, let p = profileStore.profiles.first(where: { $0.id == id }) {
-            return loc.t("Configuración del perfil «%@»", "Config from profile “%@”", "\(p.name)")
+            return "Config from profile “\(p.name)”"
         }
-        return loc.t("Configuración heredada de Ajustes", "Config inherited from Settings")
+        return "Config inherited from Settings"
     }
 
     private var compactRunCard: some View {
-        Card(title: loc.t("Configuración del benchmark", "Benchmark configuration"),
+        Card(title: "Benchmark configuration",
              icon: "gearshape",
              trailing: {
                 HStack(spacing: 8) {
                     Button {
                         withAnimation(.snappy(duration: 0.22)) { showAdvanced.toggle() }
                     } label: {
-                        Label(loc.t("Avanzado", "Advanced"),
+                        Label("Advanced",
                               systemImage: showAdvanced ? "chevron.up" : "slider.horizontal.3")
                     }
                     .glassButton().controlSize(.small)
 
                     Button { rememberWorkload(); bench.runReal(settings: cfg) } label: {
-                        Label(loc.t("Generación real", "Real generation"), systemImage: "text.bubble")
+                        Label("Real generation", systemImage: "text.bubble")
                     }
                     .glassButton().controlSize(.small)
                     .disabled(busy || cfg.modelPath.isEmpty
                               || server.state == .running || server.state == .starting)
 
                     Button { showShareSheet = true } label: {
-                        Label(loc.t("Compartir", "Share"), systemImage: "person.3")
+                        Label("Share", systemImage: "person.3")
                     }
                     .glassButton().controlSize(.small)
                     .disabled(busy || cfg.modelPath.isEmpty)
 
                     if busy {
-                        Button(loc.t("Cancelar", "Cancel"), role: .destructive) {
+                        Button("Cancel", role: .destructive) {
                             if bench.optimizingDynamicMoe { bench.cancelDynamicMoeOptimization() }
                             else if bench.sweeping { bench.cancelSweep() }
                             else { bench.cancel() }
@@ -235,7 +231,7 @@ struct BenchmarksView: View {
                             rememberWorkload()
                             bench.run(settings: cfg)
                         } label: {
-                            Label(loc.t("Ejecutar benchmark", "Run benchmark"), systemImage: "play.fill")
+                            Label("Run benchmark", systemImage: "play.fill")
                         }
                         .buttonStyle(.borderedProminent).controlSize(.regular)
                         .disabled(cfg.modelPath.isEmpty || server.state == .running || server.state == .starting)
@@ -296,8 +292,8 @@ struct BenchmarksView: View {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text(bench.sweeping ? bench.sweepStatus : bench.optimizingDynamicMoe
-                             ? bench.dynamicMoeOptimizationStatus.localized(using: loc)
-                             : loc.t("Benchmark en curso…", "Benchmark running…"))
+                             ? bench.dynamicMoeOptimizationStatus.localized()
+                             : "Benchmark running…")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -307,29 +303,29 @@ struct BenchmarksView: View {
     }
 
     private var compactModelField: some View {
-        field(loc.t("Modelo", "Model")) {
+        field("Model") {
             Picker("", selection: modelBinding) {
-                Text(loc.t("— elegir —", "— pick —")).tag("")
+                Text("— pick —").tag("")
                 ForEach(models.modelGroups) { group in
-                    Section(group.isOther ? loc.t("Otros", "Others") : group.family) {
+                    Section(group.isOther ? "Others" : group.family) {
                         ForEach(group.models) { model in
                             Text(ModelName.forPath(model.url.path).display
-                                 + (ModelTraitsCache.cached(for: model.url.path)?.pickerSuffix(spanish: loc.isSpanish) ?? ""))
+                                 + (ModelTraitsCache.cached(for: model.url.path)?.pickerSuffix ?? ""))
                                 .tag(model.url.path)
                         }
                     }
                 }
             }
             .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-            Text(loc.t("La prueba no modifica tus servidores.", "The test does not change your servers."))
+            Text("The test does not change your servers.")
                 .font(.caption2).foregroundStyle(.tertiary)
         }
     }
 
     private var compactProfileField: some View {
-        field(loc.t("Perfil del motor", "Engine profile")) {
+        field("Engine profile") {
             Picker("", selection: $selectedProfile) {
-                Text(loc.t("Ajustes actuales", "Current settings")).tag(UUID?.none)
+                Text("Current settings").tag(UUID?.none)
                 ForEach(profileStore.profiles) { profile in
                     Text(profile.name).tag(Optional(profile.id))
                 }
@@ -358,13 +354,13 @@ struct BenchmarksView: View {
 
     private var compactWorkloadFields: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(loc.t("CARGA", "WORKLOAD"))
+            Text("WORKLOAD")
                 .font(.system(size: 9, weight: .semibold)).tracking(0.6)
                 .foregroundStyle(.tertiary)
             HStack(spacing: 8) {
                 compactNumberField("Prompt", value: $cfg.benchPP)
-                compactNumberField(loc.t("Generación", "Generation"), value: $cfg.benchTG)
-                compactNumberField(loc.t("Profundidad", "Depth"), value: $cfg.benchDepth)
+                compactNumberField("Generation", value: $cfg.benchTG)
+                compactNumberField("Depth", value: $cfg.benchDepth)
             }
         }
     }
@@ -391,17 +387,17 @@ struct BenchmarksView: View {
                 compactWorkloadFields.frame(maxWidth: 360)
                 Divider().frame(height: 54)
                 if isMoEModel && cfg.effectiveDynamicMoe {
-                    field(loc.t("Ranuras dMoE", "dMoE slots")) {
+                    field("dMoE slots") {
                         Stepper("\(cfg.effectiveDynamicMoeSlots)", value: dmoeSlotBinding, in: dmoeSlotRange)
                     }
                 } else if isMoEModel {
-                    field(loc.t("MoE en CPU", "MoE on CPU")) {
+                    field("MoE on CPU") {
                         Stepper("\(cfg.ncmoe)", value: $cfg.ncmoe, in: 0...99)
                     }
-                    field(loc.t("Micro-lote", "Micro-batch")) {
+                    field("Micro-batch") {
                         Picker("", selection: $cfg.ubatch) {
                             ForEach(ServerSettings.ubatchOptions, id: \.self) { value in
-                                Text(ServerSettings.ubatchLabel(value, loc: loc)).tag(value)
+                                Text(ServerSettings.ubatchLabel(value)).tag(value)
                             }
                         }.labelsHidden()
                     }
@@ -409,23 +405,22 @@ struct BenchmarksView: View {
             }
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(loc.t("Modos avanzados", "Advanced modes"), systemImage: "slider.horizontal.3")
+                    Label("Advanced modes", systemImage: "slider.horizontal.3")
                         .font(.caption.weight(.semibold))
-                    Text(loc.t("Pruebas del servidor real y optimización para modelos MoE.",
-                               "Real-server tests and optimization for MoE models."))
+                    Text("Real-server tests and optimization for MoE models.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if isMoEModel {
                     Button { rememberWorkload(); bench.sweep(settings: cfg) } label: {
-                        Label(loc.t("Encontrar equilibrio", "Find balance"), systemImage: "scope")
+                        Label("Find balance", systemImage: "scope")
                     }
                     .disabled(cfg.modelPath.isEmpty || cfg.ncmoe == 0 || cfg.effectiveDynamicMoe
                               || server.state == .running || server.state == .starting)
                 }
                 if isMoEModel && cfg.dynamicMoeUIUnlocked {
                     Button { rememberWorkload(); bench.optimizeDynamicMoe(settings: cfg) } label: {
-                        Label(loc.t("Optimizar dMoE", "Optimize dMoE"), systemImage: "gearshape.2")
+                        Label("Optimize dMoE", systemImage: "gearshape.2")
                     }
                     .disabled(cfg.modelPath.isEmpty || cfg.serverBinary != ServerSettings.defaultBinary
                               || server.state == .running || server.state == .starting)
@@ -442,7 +437,7 @@ struct BenchmarksView: View {
             HStack(spacing: 10) {
                 Label(bench.sweepStatus, systemImage: "scope")
                     .font(.callout).foregroundStyle(Color.appAccent)
-                Button(loc.t("Aplicar ncmoe %@", "Apply ncmoe %@", "\(best)")) {
+                Button("Apply ncmoe \(best)") {
                     cfg.ncmoe = best
                     ServerSettings.rememberNcmoe(best, forModel: cfg.modelPath)
                     bench.sweepBest = nil
@@ -462,38 +457,37 @@ struct BenchmarksView: View {
     }
 
     private var runCard: some View {
-        Card(title: loc.t("Laboratorio de rendimiento", "Performance lab"), icon: "gauge.with.needle",
+        Card(title: "Performance lab", icon: "gauge.with.needle",
             trailing: { cardAccessories }) {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
-                    parameterSectionTitle(loc.t("1 · Elige el modelo", "1 · Choose a model"), icon: "cube")
+                    parameterSectionTitle("1 · Choose a model", icon: "cube")
                     Picker("", selection: modelBinding) {
-                        Text(loc.t("— elegir —", "— pick —")).tag("")
+                        Text("— pick —").tag("")
                         ForEach(models.modelGroups) { group in
-                            Section(group.isOther ? loc.t("Otros", "Others") : group.family) {
+                            Section(group.isOther ? "Others" : group.family) {
                                 ForEach(group.models) { m in
                                     Text(ModelName.forPath(m.url.path).display
-                                         + (ModelTraitsCache.cached(for: m.url.path)?.pickerSuffix(spanish: loc.isSpanish) ?? ""))
+                                         + (ModelTraitsCache.cached(for: m.url.path)?.pickerSuffix ?? ""))
                                         .tag(m.url.path)
                                 }
                             }
                         }
                     }
                     .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-                    Text(loc.t("La configuración se prueba de forma aislada y no modifica tus servidores.",
-                               "The configuration is tested in isolation and does not change your servers."))
+                    Text("The configuration is tested in isolation and does not change your servers.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .benchmarkPanel()
 
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 12) {
-                        parameterSectionTitle(loc.t("2 · Motor y hardware", "2 · Engine and hardware"), icon: "cpu")
+                        parameterSectionTitle("2 · Engine and hardware", icon: "cpu")
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())],
                                   alignment: .leading, spacing: 12) {
-                            field(loc.t("Perfil", "Profile")) {
+                            field("Profile") {
                                 Picker("", selection: $selectedProfile) {
-                                    Text(loc.t("Ajustes actuales", "Current settings")).tag(UUID?.none)
+                                    Text("Current settings").tag(UUID?.none)
                                     ForEach(profileStore.profiles) { p in
                                         Text(p.name.count > 28 ? p.name.prefix(28) + "…" : p.name).tag(Optional(p.id))
                                     }
@@ -511,18 +505,18 @@ struct BenchmarksView: View {
                                 }
                             }
                             if isMoEModel && cfg.effectiveDynamicMoe {
-                                field(loc.t("Ranuras dMoE", "dMoE slots")) {
+                                field("dMoE slots") {
                                     Stepper("\(cfg.effectiveDynamicMoeSlots)", value: dmoeSlotBinding, in: dmoeSlotRange)
                                         .fixedSize()
                                 }
                             } else if isMoEModel {
-                                field(loc.t("MoE en CPU", "MoE on CPU")) {
+                                field("MoE on CPU") {
                                     Stepper("\(cfg.ncmoe)", value: $cfg.ncmoe, in: 0...99).fixedSize()
                                 }
-                                field(loc.t("Micro-lote", "Micro-batch")) {
+                                field("Micro-batch") {
                                     Picker("", selection: $cfg.ubatch) {
                                         ForEach(ServerSettings.ubatchOptions, id: \.self) { n in
-                                            Text(ServerSettings.ubatchLabel(n, loc: loc)).tag(n)
+                                            Text(ServerSettings.ubatchLabel(n)).tag(n)
                                         }
                                     }
                                     .labelsHidden().frame(maxWidth: .infinity)
@@ -542,21 +536,21 @@ struct BenchmarksView: View {
                     .benchmarkPanel()
 
                     VStack(alignment: .leading, spacing: 12) {
-                        parameterSectionTitle(loc.t("3 · Define la carga", "3 · Set the workload"), icon: "waveform.path.ecg")
+                        parameterSectionTitle("3 · Set the workload", icon: "waveform.path.ecg")
                         HStack(spacing: 12) {
                             workloadField("Prompt", flag: "-p", value: $cfg.benchPP,
-                                          help: loc.t("Tokens del prompt que se procesarán.", "Prompt tokens to process."))
-                            workloadField(loc.t("Generación", "Generation"), flag: "-n", value: $cfg.benchTG,
-                                          help: loc.t("Tokens que se generarán.", "Tokens to generate."))
-                            workloadField(loc.t("Profundidad", "Depth"), flag: "-d", value: $cfg.benchDepth,
-                                          help: loc.t("Tokens ya presentes en el contexto.", "Tokens already present in context."))
+                                          help: "Prompt tokens to process.")
+                            workloadField("Generation", flag: "-n", value: $cfg.benchTG,
+                                          help: "Tokens to generate.")
+                            workloadField("Depth", flag: "-d", value: $cfg.benchDepth,
+                                          help: "Tokens already present in context.")
                         }
                         HStack {
                             Label("pp\(cfg.benchPPClamped) · tg\(cfg.benchTGClamped)", systemImage: "timer")
                             Spacer()
                             Text(cfg.benchDepthClamped == 0
-                                 ? loc.t("Contexto vacío", "Empty context")
-                                 : loc.t("Contexto: %@ tokens", "Context: %@ tokens", "\(cfg.benchDepthClamped)"))
+                                 ? "Empty context"
+                                 : "Context: \(cfg.benchDepthClamped) tokens")
                         }
                         .font(.caption).foregroundStyle(.secondary)
                     }
@@ -564,16 +558,16 @@ struct BenchmarksView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    parameterSectionTitle(loc.t("4 · Elige qué medir", "4 · Choose what to measure"), icon: "play.circle")
+                    parameterSectionTitle("4 · Choose what to measure", icon: "play.circle")
                     if busy {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 10)], spacing: 10) {
                             ProgressView().controlSize(.small)
                             Text(bench.sweeping ? bench.sweepStatus : bench.optimizingDynamicMoe
-                                 ? bench.dynamicMoeOptimizationStatus.localized(using: loc)
-                                 : loc.t("Benchmark en curso…", "Benchmark running…"))
+                                 ? bench.dynamicMoeOptimizationStatus.localized()
+                                 : "Benchmark running…")
                                 .font(.callout).foregroundStyle(.secondary)
                             Spacer()
-                            Button(loc.t("Cancelar", "Cancel"), role: .destructive) {
+                            Button("Cancel", role: .destructive) {
                                 if bench.optimizingDynamicMoe { bench.cancelDynamicMoeOptimization() }
                                 else if bench.sweeping { bench.cancelSweep() }
                                 else { bench.cancel() }
@@ -582,24 +576,22 @@ struct BenchmarksView: View {
                         .padding(12)
                     } else {
                         HStack(spacing: 10) {
-                            runChoice(loc.t("Velocidad estándar", "Standard speed"),
-                                      subtitle: loc.t("Resultado comparable de prompt y generación.",
-                                                      "Comparable prompt and generation result."),
+                            runChoice("Standard speed",
+                                      subtitle: "Comparable prompt and generation result.",
                                       icon: "speedometer", prominent: true,
                                       disabled: cfg.modelPath.isEmpty || server.state == .running || server.state == .starting) {
                                 ServerSettings.rememberNcmoe(cfg.ncmoe, forModel: cfg.modelPath)
                                 rememberWorkload(); bench.run(settings: cfg)
                             }
-                            runChoice(loc.t("Generación real", "Real generation"),
-                                      subtitle: loc.t("Simula el chat e incluye MTP.", "Simulates chat and includes MTP."),
+                            runChoice("Real generation",
+                                      subtitle: "Simulates chat and includes MTP.",
                                       icon: "text.bubble", prominent: false,
                                       disabled: cfg.modelPath.isEmpty || server.state == .running || server.state == .starting) {
                                 rememberWorkload(); bench.runReal(settings: cfg)
                             }
                             if isMoEModel {
-                                runChoice(loc.t("Encontrar equilibrio", "Find best balance"),
-                                          subtitle: loc.t("Busca la distribución GPU/CPU más segura.",
-                                                          "Finds a safe GPU/CPU distribution."),
+                                runChoice("Find best balance",
+                                          subtitle: "Finds a safe GPU/CPU distribution.",
                                           icon: "scope", prominent: false,
                                           disabled: cfg.modelPath.isEmpty || cfg.ncmoe == 0 || cfg.effectiveDynamicMoe
                                             || server.state == .running || server.state == .starting) {
@@ -607,9 +599,8 @@ struct BenchmarksView: View {
                                 }
                             }
                             if isMoEModel && cfg.dynamicMoeUIUnlocked {
-                                runChoice(loc.t("Optimizar dMoE", "Optimize dMoE"),
-                                          subtitle: loc.t("Crea y activa el mejor mapa de expertos.",
-                                                          "Builds and activates the best expert map."),
+                                runChoice("Optimize dMoE",
+                                          subtitle: "Builds and activates the best expert map.",
                                           icon: "gearshape.2", prominent: false,
                                           disabled: cfg.modelPath.isEmpty
                                             || cfg.serverBinary != ServerSettings.defaultBinary
@@ -625,7 +616,7 @@ struct BenchmarksView: View {
                     HStack(spacing: 10) {
                         Label(bench.sweepStatus, systemImage: "scope")
                             .font(.callout).foregroundStyle(Color.appAccent)
-                        Button(loc.t("Aplicar ncmoe %@", "Apply ncmoe %@", "\(best)")) {
+                        Button("Apply ncmoe \(best)") {
                             cfg.ncmoe = best
                             ServerSettings.rememberNcmoe(best, forModel: cfg.modelPath)
                             bench.sweepBest = nil
@@ -719,8 +710,8 @@ struct BenchmarksView: View {
                 Image(systemName: bench.sweeping ? "waveform.path.ecg" : "checkmark.circle.fill")
                     .foregroundStyle(bench.sweeping ? Color.appAccent : .green)
                 Text(bench.sweeping
-                     ? loc.t("Midiendo configuraciones", "Measuring configurations")
-                     : loc.t("Resultados temporales del sweep", "Temporary sweep results"))
+                     ? "Measuring configurations"
+                     : "Temporary sweep results")
                     .font(.caption.weight(.semibold))
                 Spacer()
                 Text("\(bench.sweepSamples.count)")
@@ -752,8 +743,7 @@ struct BenchmarksView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 7)
                         .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 8))
-                        .help(loc.t("Resultado temporal; solo el óptimo se guarda en el historial.",
-                                    "Temporary result; only the optimum is saved to history."))
+                        .help("Temporary result; only the optimum is saved to history.")
                     }
                 }
             }
@@ -770,16 +760,14 @@ struct BenchmarksView: View {
 
     @ViewBuilder private var statusNote: some View {
         if server.state == .running || server.state == .starting {
-            Label(loc.t("Detén el servidor antes de medir: comparten la VRAM.",
-                        "Stop the server before benchmarking: they share VRAM."),
+            Label("Stop the server before benchmarking: they share VRAM.",
                   systemImage: "exclamationmark.triangle")
                 .font(.caption).foregroundStyle(.orange)
         } else {
-            Text(loc.t("Mide pp%@ (prompt) y tg%@ (generación), 2 repeticiones. Tarda varios minutos en modelos grandes.", "Measures pp%@ (prompt) and tg%@ (generation), 2 repetitions. Takes minutes on large models.", "\(cfg.benchPPClamped)", "\(cfg.benchTGClamped)"))
+            Text("Measures pp\(cfg.benchPPClamped) (prompt) and tg\(cfg.benchTGClamped) (generation), 2 repetitions. Takes minutes on large models.")
                 .font(.caption).foregroundStyle(.secondary)
             if ModelTraitsCache.cached(for: cfg.modelPath)?.hasMTP == true {
-                Label(loc.t("Ejecutar mide el decode crudo, sin MTP. Para la velocidad real de este modelo usa \"Generación real\".",
-                            "Run measures raw decode, without MTP. For this model's real speed use \"Real generation\"."),
+                Label("Run measures raw decode, without MTP. For this model's real speed use \"Real generation\".",
                       systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -810,15 +798,15 @@ struct BenchmarksView: View {
 
     private func faChipText(_ route: String) -> String {
         switch route {
-        case "amd-gpu": return loc.t("FA AMD GPU", "FA AMD GPU")
-        case "standard-cpu": return loc.t("FA CPU", "FA CPU")
-        case "standard-auto": return loc.t("FA auto", "FA auto")
-        default: return loc.t("FA off", "FA off")
+        case "amd-gpu": return "FA AMD GPU"
+        case "standard-cpu": return "FA CPU"
+        case "standard-auto": return "FA auto"
+        default: return "FA off"
         }
     }
 
     private var systemCard: some View {
-        Card(title: loc.t("Tu sistema", "Your system"), icon: "cpu") {
+        Card(title: "Your system", icon: "cpu") {
             HStack(spacing: 0) {
                 systemFact("cpu", hardware.cpuBrand,
                            "\(hardware.physicalCores) cores / \(hardware.logicalCores) threads")
@@ -865,16 +853,16 @@ struct BenchmarksView: View {
     private var resultsNavigation: some View {
         HStack(spacing: 12) {
             GlassSegmentedControl(selection: $dashboardSection, segments: [
-                .init(value: .results, title: loc.t("Resultados", "Results")),
-                .init(value: .comparison, title: loc.t("Comparación", "Comparison")),
-                .init(value: .charts, title: loc.t("Gráficos", "Charts")),
-                .init(value: .history, title: loc.t("Historial", "History")),
+                .init(value: .results, title: "Results"),
+                .init(value: .comparison, title: "Comparison"),
+                .init(value: .charts, title: "Charts"),
+                .init(value: .history, title: "History"),
             ])
             Spacer()
             if dashboardSection == .results || dashboardSection == .history {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(loc.t("Buscar modelos…", "Search models…"), text: $resultSearch)
+                    TextField("Search models…", text: $resultSearch)
                         .textFieldStyle(.plain).frame(width: 170)
                     if !resultSearch.isEmpty {
                         Button { resultSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -886,11 +874,11 @@ struct BenchmarksView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(WorkspaceStyle.border))
 
                 Menu {
-                    Button(loc.t("Todos", "All")) { resultKind = "all" }
-                    Button(loc.t("Benchmark estándar", "Standard benchmark")) { resultKind = "raw" }
-                    Button(loc.t("Generación real", "Real generation")) { resultKind = "real" }
+                    Button("All") { resultKind = "all" }
+                    Button("Standard benchmark") { resultKind = "raw" }
+                    Button("Real generation") { resultKind = "real" }
                 } label: {
-                    Label(loc.t("Filtros", "Filters"), systemImage: "line.3.horizontal.decrease")
+                    Label("Filters", systemImage: "line.3.horizontal.decrease")
                 }
                 .menuStyle(.borderlessButton).fixedSize()
             }
@@ -917,7 +905,7 @@ struct BenchmarksView: View {
         let visible = Array(filteredResults.prefix(resultsLimit))
         let maxPrompt = visible.map(\.pp).max() ?? 1
         let maxGeneration = visible.map(\.tg).max() ?? 1
-        return Card(title: loc.t("Resultados", "Results"), icon: "tablecells",
+        return Card(title: "Results", icon: "tablecells",
                     trailing: {
                         Text("\(visible.count) / \(filteredResults.count)")
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -926,14 +914,13 @@ struct BenchmarksView: View {
             // window for more width than it has.
             ScrollView(.horizontal) {
                 VStack(spacing: 0) {
-                    BenchmarkResultTableHeader(loc: loc)
+                    BenchmarkResultTableHeader()
                     Divider()
                     ForEach(visible) { result in
                         BenchmarkResultTableRow(result: result,
                                                 isBest: result.id == bench.history.max(by: { $0.tg < $1.tg })?.id,
                                                 maxPrompt: maxPrompt,
                                                 maxGeneration: maxGeneration,
-                                                loc: loc,
                                                 onSaveProfile: { promptSave(result) },
                                                 onApplyGlobal: { applyGlobal(result) },
                                                 onDelete: { bench.delete(result) })
@@ -945,8 +932,7 @@ struct BenchmarksView: View {
                     }
                     if visible.count < filteredResults.count {
                         Divider().opacity(0.45)
-                        BenchmarkLoadMoreButton(remaining: filteredResults.count - visible.count,
-                                                loc: loc) {
+                        BenchmarkLoadMoreButton(remaining: filteredResults.count - visible.count) {
                             resultsLimit = min(resultsLimit + 20, filteredResults.count)
                         }
                     }
@@ -958,7 +944,7 @@ struct BenchmarksView: View {
     }
 
     private var outputCard: some View {
-        BenchmarkOutputCard(buffer: bench.outputBuffer, loc: loc) {
+        BenchmarkOutputCard(buffer: bench.outputBuffer) {
             outputDismissed = true
         }
     }
@@ -968,20 +954,19 @@ struct BenchmarksView: View {
     private var bestCards: some View {
         HStack(spacing: 12) {
             if let best = bench.history.max(by: { $0.tg < $1.tg }) {
-                bestCard(title: loc.t("Mejor generación", "Best generation"),
+                bestCard(title: "Best generation",
                          icon: "bolt.fill", value: best.tg, color: Color.appAccent, result: best)
             }
             if let best = bench.history.max(by: { $0.pp < $1.pp }) {
-                bestCard(title: loc.t("Mejor prompt", "Best prompt"),
+                bestCard(title: "Best prompt",
                          icon: "text.alignleft", value: best.pp, color: Color.chartSecondary.opacity(0.85), result: best)
             }
-            summaryStatCard(title: loc.t("Total de pruebas", "Total runs"), icon: "clock",
+            summaryStatCard(title: "Total runs", icon: "clock",
                             value: "\(bench.history.count)",
-                            subtitle: loc.t("en %@ modelos", "across %@ models",
-                                            "\(Set(bench.history.map(\.shortModel)).count)"),
+                            subtitle: "across \(Set(bench.history.map(\.shortModel)).count) models",
                             color: .purple)
-            summaryStatCard(title: loc.t("Completadas", "Completed"), icon: "checkmark",
-                            value: "100%", subtitle: loc.t("Sin errores guardados", "No saved errors"),
+            summaryStatCard(title: "Completed", icon: "checkmark",
+                            value: "100%", subtitle: "No saved errors",
                             color: .green)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -996,7 +981,7 @@ struct BenchmarksView: View {
     private func applyGlobal(_ r: BenchResult) {
         guard let p = r.profile else { return }
         profileStore.setAsDefault(p)
-        appliedToast = loc.t("Aplicado al default global", "Applied to global default")
+        appliedToast = "Applied to global default"
         let token = UUID(); lastToast = token
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.9) {
             if lastToast == token { appliedToast = nil }
@@ -1074,15 +1059,15 @@ struct BenchmarksView: View {
 
     private var chartsCard: some View {
         let points = Array(bench.history.prefix(24).reversed())
-        return Card(title: loc.t("Tendencias de rendimiento", "Performance trends"), icon: "chart.xyaxis.line",
+        return Card(title: "Performance trends", icon: "chart.xyaxis.line",
                     trailing: {
-                        Text(loc.t("Últimos %@ resultados", "Last %@ results", "\(points.count)"))
+                        Text("Last \(points.count) results")
                             .font(.caption).foregroundStyle(.secondary)
                     }) {
             HStack(spacing: 14) {
                 benchmarkChart(title: "Prompt", points: points, value: \.pp,
                                color: Color.chartSecondary)
-                benchmarkChart(title: loc.t("Generación", "Generation"), points: points, value: \.tg,
+                benchmarkChart(title: "Generation", points: points, value: \.tg,
                                color: Color.appAccent)
             }
         }
@@ -1096,7 +1081,7 @@ struct BenchmarksView: View {
                 Circle().fill(color).frame(width: 8, height: 8)
                 Text(title).font(.headline)
                 Spacer()
-                Text(loc.t("Promedio %@ t/s", "Average %@ t/s", String(format: "%.1f", average)))
+                Text("Average \(String(format: "%.1f", average)) t/s")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Chart(points) { result in
@@ -1124,7 +1109,7 @@ struct BenchmarksView: View {
         // would squash the generation bars, so each metric normalizes to its own max.
         let maxTG = recent.map(\.tg).max() ?? 1
         let maxPP = recent.map(\.pp).max() ?? 1
-        return Card(title: loc.t("Comparativa (últimas %@ corridas)", "Comparison (last %@ runs)", "\(recent.count)"), icon: "chart.bar") {
+        return Card(title: "Comparison (last \(recent.count) runs)", icon: "chart.bar") {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(recent) { r in
                     HStack(alignment: .center, spacing: 12) {
@@ -1144,20 +1129,19 @@ struct BenchmarksView: View {
                                     Text("v\(v)")
                                         .font(.system(size: 10, design: .monospaced))
                                         .foregroundStyle(.tertiary)
-                                        .help(loc.t("Versión de Kestrel que hizo esta medición",
-                                                    "Kestrel version that produced this run"))
+                                        .help("Kestrel version that produced this run")
                                 }
                                 Spacer(minLength: 0)
                             }
-                            metricBar(loc.t("Gen", "Gen"), value: r.tg, max: maxTG, color: Color.appAccent)
+                            metricBar("Gen", value: r.tg, max: maxTG, color: Color.appAccent)
                             metricBar("Prompt", value: r.pp, max: maxPP, color: Color.chartSecondary.opacity(0.8))
                         }
                         if r.profile != nil {
                             VStack(spacing: 6) {
                                 rowAction("square.and.arrow.down",
-                                          loc.t("Guardar como perfil", "Save as profile")) { promptSave(r) }
+                                          "Save as profile") { promptSave(r) }
                                 rowAction("checkmark.circle",
-                                          loc.t("Aplicar a los Ajustes globales", "Apply to global Settings")) { applyGlobal(r) }
+                                          "Apply to global Settings") { applyGlobal(r) }
                             }
                         }
                     }
@@ -1165,11 +1149,10 @@ struct BenchmarksView: View {
                     if r.id != recent.last?.id { Divider().opacity(0.4) }
                 }
                 HStack(spacing: 16) {
-                    legendDot(Color.appAccent, loc.t("Generación", "Generation"))
+                    legendDot(Color.appAccent, "Generation")
                     legendDot(Color.chartSecondary.opacity(0.8), "Prompt")
                     Spacer()
-                    Text(loc.t("t/s · barras normalizadas por métrica",
-                               "t/s · bars normalized per metric"))
+                    Text("t/s · bars normalized per metric")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
                 .padding(.top, 4)
@@ -1206,8 +1189,8 @@ struct BenchmarksView: View {
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background((quant == "—" ? Color.secondary : Color.appAccent).opacity(0.12), in: Capsule())
             .help(quant == "—"
-                  ? loc.t("El resultado antiguo no guardó el quant", "This older result did not store its quant")
-                  : loc.t("Quantización del modelo", "Model quantization"))
+                  ? "This older result did not store its quant"
+                  : "Model quantization")
     }
 
     private func legendDot(_ color: Color, _ text: String) -> some View {
@@ -1223,10 +1206,10 @@ struct BenchmarksView: View {
         let bestTG = bench.history.max(by: { $0.tg < $1.tg })?.id
         let visible = Array(bench.history.prefix(historyLimit))
         let lastID = visible.last?.id
-        return Card(title: loc.t("Historial completo", "Full history"), icon: "clock",
+        return Card(title: "Full history", icon: "clock",
                     trailing: {
                         HStack(spacing: 12) {
-                            Text(loc.t("%@ de %@", "%@ of %@", "\(visible.count)", "\(bench.history.count)"))
+                            Text("\(visible.count) of \(bench.history.count)")
                                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                             if !bench.history.isEmpty { clearHistoryButton }
                         }
@@ -1236,7 +1219,6 @@ struct BenchmarksView: View {
             LazyVStack(spacing: 0) {
                 ForEach(visible) { r in
                     BenchHistoryRow(r: r, isBest: r.id == bestTG, showsDivider: r.id != lastID,
-                                    loc: loc,
                                     onSaveProfile: { promptSave(r) },
                                     onApplyGlobal: { applyGlobal(r) },
                                     onDelete: { bench.delete(r) })
@@ -1245,8 +1227,7 @@ struct BenchmarksView: View {
             }
             if visible.count < bench.history.count {
                 Divider().opacity(0.45)
-                BenchmarkLoadMoreButton(remaining: bench.history.count - visible.count,
-                                        loc: loc) {
+                BenchmarkLoadMoreButton(remaining: bench.history.count - visible.count) {
                     historyLimit = min(historyLimit + 20, bench.history.count)
                 }
             }
@@ -1255,10 +1236,10 @@ struct BenchmarksView: View {
 
     private var clearHistoryButton: some View {
         Button(role: .destructive) { bench.clearHistory() } label: {
-            Label(loc.t("Limpiar", "Clear"), systemImage: "trash").font(.caption)
+            Label("Clear", systemImage: "trash").font(.caption)
         }
         .buttonStyle(.borderless).foregroundStyle(.secondary)
-        .help(loc.t("Borrar todo el historial de benchmarks", "Delete the entire benchmark history"))
+        .help("Delete the entire benchmark history")
     }
 }
 
@@ -1319,7 +1300,6 @@ private struct BenchmarkWrappingLayout: Layout {
 
 private struct BenchmarkLoadMoreButton: View {
     let remaining: Int
-    let loc: Localizer
     let action: () -> Void
 
     var body: some View {
@@ -1329,7 +1309,7 @@ private struct BenchmarkLoadMoreButton: View {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down")
                         .font(.system(size: 10, weight: .bold))
-                    Text(loc.t("Cargar 20 más", "Load 20 more"))
+                    Text("Load 20 more")
                     Text("\(remaining)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -1390,21 +1370,19 @@ private struct BenchmarkIntegerField: NSViewRepresentable {
 }
 
 private struct BenchmarkResultTableHeader: View {
-    let loc: Localizer
-
     var body: some View {
         HStack(spacing: 12) {
-            Text(loc.t("MODELO", "MODEL")).frame(minWidth: 230, maxWidth: .infinity, alignment: .leading)
-            Text(loc.t("QUANT", "QUANT")).frame(width: 96, alignment: .leading)
-            Text(loc.t("CONFIGURACIÓN / GPU", "CONFIGURATION / GPU"))
+            Text("MODEL").frame(minWidth: 230, maxWidth: .infinity, alignment: .leading)
+            Text("QUANT").frame(width: 96, alignment: .leading)
+            Text("CONFIGURATION / GPU")
                 .frame(width: 180, alignment: .leading)
             HStack(spacing: 14) {
                 Label("Prompt t/s", systemImage: "circle.fill").foregroundStyle(Color.chartSecondary)
-                Label(loc.t("Generación t/s", "Generation t/s"), systemImage: "circle.fill")
+                Label("Generation t/s", systemImage: "circle.fill")
                     .foregroundStyle(Color.appAccent)
             }
             .frame(minWidth: 300, maxWidth: .infinity, alignment: .leading)
-            Text(loc.t("ACCIONES", "ACTIONS")).frame(width: 92, alignment: .trailing)
+            Text("ACTIONS").frame(width: 92, alignment: .trailing)
         }
         .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
         .padding(.horizontal, 10).padding(.vertical, 7)
@@ -1416,7 +1394,6 @@ private struct BenchmarkResultTableRow: View, Equatable {
     let isBest: Bool
     let maxPrompt: Double
     let maxGeneration: Double
-    let loc: Localizer
     let onSaveProfile: () -> Void
     let onApplyGlobal: () -> Void
     let onDelete: () -> Void
@@ -1460,7 +1437,7 @@ private struct BenchmarkResultTableRow: View, Equatable {
             VStack(alignment: .leading, spacing: 2) {
                 Text(engineLine)
                     .font(.caption.weight(.medium)).lineLimit(1)
-                Text(result.gpu ?? loc.t("GPU predeterminada", "Default GPU"))
+                Text(result.gpu ?? "Default GPU")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 Text(workloadLine)
                     .font(.system(size: 9.5, design: .monospaced))
@@ -1480,10 +1457,10 @@ private struct BenchmarkResultTableRow: View, Equatable {
 
             HStack(spacing: 4) {
                 if result.profile != nil {
-                    tableAction("square.and.arrow.down", loc.t("Guardar como perfil", "Save as profile"), onSaveProfile)
-                    tableAction("checkmark.circle", loc.t("Aplicar a Ajustes", "Apply to Settings"), onApplyGlobal)
+                    tableAction("square.and.arrow.down", "Save as profile", onSaveProfile)
+                    tableAction("checkmark.circle", "Apply to Settings", onApplyGlobal)
                 }
-                tableAction("trash", loc.t("Eliminar", "Delete"), destructive: true, onDelete)
+                tableAction("trash", "Delete", destructive: true, onDelete)
             }
             .frame(width: 92, alignment: .trailing)
         }
@@ -1492,10 +1469,11 @@ private struct BenchmarkResultTableRow: View, Equatable {
     }
 
     private var engineLine: String {
-        let engine = result.engine == "bundled" || result.engine == nil
-            ? loc.t("Integrado", "Bundled")
-            : (result.engine ?? "—")
-        return engine
+        switch result.engine {
+        case nil, "bundled": return "Bundled"
+        case "externo", "external": return "External"
+        case let other?: return other
+        }
     }
 
     /// A nil workload is the old on-disk format, which was always pp512/tg128/d0.
@@ -1520,12 +1498,12 @@ private struct BenchmarkResultTableRow: View, Equatable {
         let value = result.ctv ?? "—"
         var values = ["KV \(key)/\(value)", "v\(result.appVersion ?? "—")"]
         if result.peer == true { values.append("IF Link") }
-        if result.shared == true { values.append(loc.t("Compartido", "Shared")) }
+        if result.shared == true { values.append("Shared") }
         return values.joined(separator: " · ")
     }
 
     private var completeConfiguration: String {
-        [engineLine, result.gpu ?? loc.t("GPU predeterminada", "Default GPU"),
+        [engineLine, result.gpu ?? "Default GPU",
          workloadLine, storageAndVersionLine].joined(separator: "\n")
     }
 
@@ -1557,18 +1535,16 @@ private struct BenchmarkResultTableRow: View, Equatable {
 /// invalidate the benchmark form, comparison chart, or history rows.
 private struct BenchmarkOutputCard: View {
     @ObservedObject var buffer: BenchmarkOutputBuffer
-    let loc: Localizer
     let onClose: () -> Void
 
     var body: some View {
-        Card(title: loc.t("Salida de la ejecución", "Run output"), icon: "terminal", trailing: {
+        Card(title: "Run output", icon: "terminal", trailing: {
             Button(action: onClose) {
-                Label(loc.t("Cerrar salida", "Close output"), systemImage: "xmark")
+                Label("Close output", systemImage: "xmark")
                     .labelStyle(.iconOnly)
             }
             .buttonStyle(GlassIconButtonStyle())
-            .help(loc.t("Oculta la salida y vuelve a mostrar la información del sistema.",
-                        "Hide the output and show system information again."))
+            .help("Hide the output and show system information again.")
         }) {
             ScrollViewReader { proxy in
                 ScrollView([.horizontal, .vertical]) {
@@ -1610,7 +1586,6 @@ private struct BenchHistoryRow: View, Equatable {
     let r: BenchResult
     let isBest: Bool
     let showsDivider: Bool
-    let loc: Localizer
     let onSaveProfile: () -> Void
     let onApplyGlobal: () -> Void
     let onDelete: () -> Void
@@ -1626,7 +1601,7 @@ private struct BenchHistoryRow: View, Equatable {
                     if isBest {
                         Image(systemName: "crown.fill")
                             .font(.system(size: 9)).foregroundStyle(.yellow)
-                            .help(loc.t("Mejor generación", "Best generation"))
+                            .help("Best generation")
                     }
                     Text(r.shortModel).font(.callout.weight(.medium))
                     Text(r.quantization)
@@ -1636,12 +1611,12 @@ private struct BenchHistoryRow: View, Equatable {
                         .background((r.quantization == "—" ? Color.secondary : Color.appAccent).opacity(0.12),
                                     in: Capsule())
                         .help(r.quantization == "—"
-                              ? loc.t("El resultado antiguo no guardó el quant", "This older result did not store its quant")
-                              : loc.t("Quantización del modelo", "Model quantization"))
+                              ? "This older result did not store its quant"
+                              : "Model quantization")
                     if r.shared == true {
                         Image(systemName: "globe")
                             .font(.system(size: 9)).foregroundStyle(Color.appAccent)
-                            .help(loc.t("Compartido con la comunidad", "Shared with the community"))
+                            .help("Shared with the community")
                     }
                 }
                 HStack(spacing: 5) {
@@ -1657,8 +1632,7 @@ private struct BenchHistoryRow: View, Equatable {
                         Text("v\(version)")
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(.tertiary)
-                            .help(loc.t("Versión de Kestrel que hizo esta medición",
-                                        "Kestrel version that produced this run"))
+                            .help("Kestrel version that produced this run")
                     }
                     Text(r.date, format: .dateTime.day().month().hour().minute())
                         .font(.caption2).foregroundStyle(.tertiary)
@@ -1684,11 +1658,11 @@ private struct BenchHistoryRow: View, Equatable {
             HStack(spacing: 6) {
                 if r.profile != nil {
                     action("square.and.arrow.down",
-                           loc.t("Guardar como perfil", "Save as profile"), onSaveProfile)
+                           "Save as profile", onSaveProfile)
                     action("checkmark.circle",
-                           loc.t("Aplicar a los Ajustes globales", "Apply to global Settings"), onApplyGlobal)
+                           "Apply to global Settings", onApplyGlobal)
                 }
-                action("trash", loc.t("Eliminar", "Delete"), destructive: true, onDelete)
+                action("trash", "Delete", destructive: true, onDelete)
             }
             .padding(.leading, 10)
         }

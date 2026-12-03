@@ -6,11 +6,10 @@ import SwiftUI
 
 /// Support popup: routes to the project's sponsor page.
 struct DonateView: View {
-    @EnvironmentObject var loc: Localizer
 
     var body: some View {
         VStack(spacing: 12) {
-            Label(loc.t("Apoya el proyecto", "Support the project"), systemImage: "heart.fill")
+            Label("Support the project", systemImage: "heart.fill")
                 .font(.headline).foregroundStyle(Color.appAccent)
             Text(AppInfo.donateNoteEN)
                 .font(.callout).multilineTextAlignment(.center)
@@ -25,10 +24,9 @@ struct DonateView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "gift.fill").font(.title3)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(loc.t("Conviértete en patrocinador", "Become a sponsor"))
+                        Text("Become a sponsor")
                             .fontWeight(.semibold)
-                        Text(loc.t("Apoya el desarrollo de Kestrel",
-                                   "Support Kestrel development"))
+                        Text("Support Kestrel development")
                             .font(.caption2).opacity(0.85)
                     }
                     Spacer(minLength: 4)

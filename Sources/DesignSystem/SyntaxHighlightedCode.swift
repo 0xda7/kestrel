@@ -106,14 +106,13 @@ struct CodePreview: View {
     let language: String
     let content: String
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(language.isEmpty ? "code" : language).font(.headline)
                 Spacer()
-                Button(loc.t("Cerrar", "Close"), systemImage: "xmark", action: dismiss.callAsFunction)
+                Button("Close", systemImage: "xmark", action: dismiss.callAsFunction)
                     .labelStyle(.iconOnly)
                     .keyboardShortcut(.cancelAction)
             }

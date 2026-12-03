@@ -8,7 +8,6 @@ struct ServerModelPicker: View {
     @ObservedObject var server: ServerController
     @EnvironmentObject private var models: ModelStore
     @EnvironmentObject private var manager: ServerManager
-    @EnvironmentObject private var loc: Localizer
     @AppStorage(SettingsKeys.modelPath) private var globalModelPath = ""
 
     var prominent = false
@@ -16,9 +15,9 @@ struct ServerModelPicker: View {
     var body: some View {
         let path = server.profile == nil ? globalModelPath : server.effectiveSettings().modelPath
         Menu {
-            Button(loc.t("Sin modelo", "No model")) { select("") }
+            Button("No model") { select("") }
             ForEach(models.modelGroups) { group in
-                Section(group.isOther ? loc.t("Otros", "Others") : group.family) {
+                Section(group.isOther ? "Others" : group.family) {
                     ForEach(group.models) { model in
                         Button { select(model.url.path) } label: {
                             if model.url.path == path {
@@ -31,15 +30,14 @@ struct ServerModelPicker: View {
                 }
             }
         } label: {
-            Text(path.isEmpty ? loc.t("Elige un modelo", "Choose a model") : ModelName.forPath(path).title)
+            Text(path.isEmpty ? "Choose a model" : ModelName.forPath(path).title)
                 .font(prominent ? .system(size: 19, weight: .semibold) : .body)
                 .lineLimit(2)
         }
         .menuStyle(.borderlessButton)
         .disabled(server.state == .running || server.state == .starting)
-        .accessibilityLabel(loc.t("Modelo de esta instancia", "Model for this instance"))
-        .help(loc.t("Selecciona el modelo de este servidor. Detén esta instancia para cambiarlo.",
-                    "Select this server’s model. Stop this instance to change it."))
+        .accessibilityLabel("Model for this instance")
+        .help("Select this server’s model. Stop this instance to change it.")
     }
 
     private func select(_ path: String) {

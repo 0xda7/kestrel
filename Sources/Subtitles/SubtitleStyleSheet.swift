@@ -11,7 +11,6 @@ struct SubtitleStyleSheet: View {
     let sourceURL: URL?
     let cues: [SubtitleCue]
 
-    @EnvironmentObject var loc: Localizer
     @Environment(\.dismiss) private var dismiss
 
     @State private var style = SubtitleStyle.load()
@@ -21,8 +20,7 @@ struct SubtitleStyleSheet: View {
     /// The worst case is what you want to look at, not an average one.
     private var sampleText: String {
         cues.max { $0.text.count < $1.text.count }?.text
-            ?? loc.t("Un subtítulo de ejemplo, lo bastante largo como para que tenga que partirse en varias líneas y se vea cómo queda.",
-                     "A sample caption, long enough that it has to wrap onto several lines so you can see how it lands.")
+            ?? "A sample caption, long enough that it has to wrap onto several lines so you can see how it lands."
     }
 
     var body: some View {
@@ -52,10 +50,9 @@ struct SubtitleStyleSheet: View {
                 .foregroundStyle(Color.appAccent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(loc.t("Apariencia de los subtítulos", "Subtitle appearance"))
+                Text("Subtitle appearance")
                     .font(.headline)
-                Text(loc.t("Ajusta el resultado sobre un fotograma real del vídeo.",
-                           "Adjust the result over a real frame from the video."))
+                Text("Adjust the result over a real frame from the video.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -67,7 +64,7 @@ struct SubtitleStyleSheet: View {
 
     private var preview: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(loc.t("Vista previa", "Preview"), systemImage: "play.rectangle")
+            Label("Preview", systemImage: "play.rectangle")
                 .font(.headline)
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(.black)
@@ -89,20 +86,19 @@ struct SubtitleStyleSheet: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(loc.t("Estilo", "Style"), systemImage: "slider.horizontal.3")
+            Label("Style", systemImage: "slider.horizontal.3")
                 .font(.headline)
 
-            settingRow(loc.t("Tipografía", "Typeface")) {
+            settingRow("Typeface") {
                 Picker("", selection: $style.fontName) {
                     ForEach(SubtitleStyle.fontChoices, id: \.name) { Text($0.label).tag($0.name) }
                 }
                 .labelsHidden()
                 .frame(width: 220)
             }
-            .help(loc.t("Fuentes que trae macOS y se leen bien sobre imagen en movimiento.",
-                        "Faces macOS ships that stay readable over moving pictures."))
+            .help("Faces macOS ships that stay readable over moving pictures.")
 
-            settingRow(loc.t("Tamaño", "Size")) {
+            settingRow("Size") {
                 HStack(spacing: 10) {
                     Slider(value: $style.relativeSize, in: 0.02...0.08)
                     Text("\(Int(style.relativeSize * 1000))")
@@ -112,50 +108,47 @@ struct SubtitleStyleSheet: View {
                 }
                 .frame(width: 290)
             }
-            .help(loc.t("Proporción del alto del fotograma, así se ve igual en 720p que en 4K.",
-                        "A fraction of the frame height, so it reads the same at 720p and at 4K."))
+            .help("A fraction of the frame height, so it reads the same at 720p and at 4K.")
 
-            settingRow(loc.t("Color del texto", "Text colour")) {
+            settingRow("Text colour") {
                 ColorPicker("", selection: Binding(get: { style.textColor.color },
                                                     set: { style.textColor = .init($0) }))
                     .labelsHidden()
             }
 
-            settingRow(loc.t("Fondo", "Background")) {
+            settingRow("Background") {
                 GlassSegmentedControl(selection: $style.background, segments: [
-                    .init(value: .box, title: loc.t("Caja", "Box")),
-                    .init(value: .outline, title: loc.t("Contorno", "Outline")),
-                    .init(value: .none, title: loc.t("Ninguno", "None")),
+                    .init(value: .box, title: "Box"),
+                    .init(value: .outline, title: "Outline"),
+                    .init(value: .none, title: "None"),
                 ])
             }
-            .help(loc.t("La caja se lee siempre; el contorno tapa menos imagen.",
-                        "The box always reads; the outline covers less of the picture."))
+            .help("The box always reads; the outline covers less of the picture.")
 
             if style.background != .none {
-                settingRow(loc.t("Opacidad", "Opacity")) {
+                settingRow("Opacity") {
                     Slider(value: $style.backgroundOpacity, in: 0.2...1)
                         .frame(width: 290)
                 }
             }
 
-            settingRow(loc.t("Posición", "Position")) {
+            settingRow("Position") {
                 GlassSegmentedControl(selection: $style.position, segments: [
-                    .init(value: .bottom, title: loc.t("Abajo", "Bottom")),
-                    .init(value: .top, title: loc.t("Arriba", "Top")),
+                    .init(value: .bottom, title: "Bottom"),
+                    .init(value: .top, title: "Top"),
                 ])
             }
 
-            settingRow(loc.t("Margen", "Margin")) {
+            settingRow("Margin") {
                 Slider(value: $style.margin, in: 0.01...0.2)
                     .frame(width: 290)
             }
 
-            settingRow(loc.t("Ancho máximo", "Maximum width")) {
+            settingRow("Maximum width") {
                 Slider(value: $style.maxWidth, in: 0.5...0.98)
                     .frame(width: 290)
             }
-            .help(loc.t("Cuánto del ancho puede ocupar el texto antes de partir de línea.",
-                        "How much of the width the text may take before it wraps."))
+            .help("How much of the width the text may take before it wraps.")
         }
         .padding(14)
         .background(WorkspaceStyle.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -178,14 +171,14 @@ struct SubtitleStyleSheet: View {
 
     private var footer: some View {
         HStack {
-            Button(loc.t("Restaurar", "Reset")) { style = .default }
+            Button("Reset") { style = .default }
                 .glassButton()
-                .help(loc.t("Vuelve a la apariencia de fábrica.", "Back to the built-in look."))
+                .help("Back to the built-in look.")
             Spacer()
-            Button(loc.t("Cancelar", "Cancel")) { dismiss() }
+            Button("Cancel") { dismiss() }
                 .glassButton()
                 .keyboardShortcut(.cancelAction)
-            Button(loc.t("Guardar", "Save")) {
+            Button("Save") {
                 style.save()
                 dismiss()
             }

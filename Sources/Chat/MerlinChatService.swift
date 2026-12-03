@@ -646,7 +646,6 @@ extension ChatStore {
 struct MerlinChatContextModifier: ViewModifier {
     @EnvironmentObject private var chat: ChatStore
     @EnvironmentObject private var server: ServerController
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var service: MerlinChatService
     @AppStorage(MerlinChatKeys.chatAgentEngine) private var engineRaw = MerlinAgentEngine.appStorageDefault
     @AppStorage(SettingsKeys.modelPath) private var modelPath = ""
@@ -695,16 +694,15 @@ struct MerlinChatContextModifier: ViewModifier {
                         Button {
                             service.cancel()
                         } label: {
-                            Label(loc.t("Detener tarea Merlin", "Stop Merlin task"),
+                            Label("Stop Merlin task",
                                   systemImage: "stop.circle")
                         }
-                        .help(loc.t("La parada surte efecto en el límite del próximo turno.",
-                                    "The stop takes effect at the next turn boundary."))
+                        .help("The stop takes effect at the next turn boundary.")
                     } else if backendReady {
                         Button {
                             runAsMerlinTask()
                         } label: {
-                            Label(loc.t("Ejecutar como tarea Merlin", "Run as Merlin task"),
+                            Label("Run as Merlin task",
                                   systemImage: "wand.and.stars")
                         }
                         .disabled(draftGoal == nil)

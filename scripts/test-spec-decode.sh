@@ -34,8 +34,8 @@ GOOD=(
  'Write a Python class for a stack with push, pop, peek and len.'
 )
 BAD=(
- 'Escribe un cuento original de 200 palabras sobre un farero que una mañana descubre que el mar ha desaparecido.'
- 'Escribe un poema de 20 versos libres, sin rima, sobre la nostalgia que produce un objeto cotidiano.'
+ 'Write an original 200-word story about a lighthouse keeper who wakes up one morning to discover that the sea has disappeared.'
+ 'Write an unrhymed 20-line free-verse poem about the nostalgia triggered by an everyday object.'
  'Write a list of 20 random 8-character combinations of letters and digits, one per line.'
 )
 

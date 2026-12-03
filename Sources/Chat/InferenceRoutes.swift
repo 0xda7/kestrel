@@ -13,11 +13,11 @@ enum InferenceDialect: String, Codable, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var title: (String, String) {
+    var title: String {
         switch self {
-        case .localLlama: return ("Motor local", "Local engine")
-        case .openAI: return ("Compatible OpenAI", "OpenAI-compatible")
-        case .anthropic: return ("Compatible Anthropic", "Anthropic-compatible")
+        case .localLlama: return "Local engine"
+        case .openAI: return "OpenAI-compatible"
+        case .anthropic: return "Anthropic-compatible"
         }
     }
 }

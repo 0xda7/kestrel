@@ -6,12 +6,11 @@ import SwiftUI
 
 /// Shared navigation affordance used by every server configuration screen.
 struct ServerConfigurationBackButton: View {
-    @EnvironmentObject private var loc: Localizer
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label(loc.t("Volver al resumen", "Back to overview"), systemImage: "chevron.left")
+            Label("Back to overview", systemImage: "chevron.left")
         }
         .glassButton()
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -6,7 +6,6 @@ import SwiftUI
 /// longer the Keychain — its ad-hoc ACL prompted for the Mac password after
 /// every rebuild).
 struct RemoteProvidersSection: View {
-    @EnvironmentObject var loc: Localizer
 
     @State private var routes: [InferenceRoute] = []
     @State private var activeSelection = ""
@@ -23,20 +22,19 @@ struct RemoteProvidersSection: View {
     }
 
     var body: some View {
-        Section(loc.t("Proveedor remoto (opcional)", "Remote provider (optional)")) {
-            LabeledContent(loc.t("Ruta activa", "Active route")) {
+        Section("Remote provider (optional)") {
+            LabeledContent("Active route") {
                 KestrelDropdown(selection: $activeSelection, options: routeOptions, width: 220)
             }
             .settingsGlyph("point.3.connected.trianglepath.dotted")
-            .infoTip(loc.t("El motor local sigue siendo la opción por defecto: nada de esto lo toca. Una ruta remota envía el chat a un proveedor externo y funciona aunque el servidor local esté parado.",
-                           "The local engine remains the default: none of this touches it. A remote route sends chat to an external provider and works even while the local server is stopped."))
+            .infoTip("The local engine remains the default: none of this touches it. A remote route sends chat to an external provider and works even while the local server is stopped.")
 
             ForEach($routes) { $route in
                 routeEditor($route)
             }
 
-            Button(loc.t("Añadir proveedor", "Add provider"), systemImage: "plus") {
-                routes.append(InferenceRoute(name: loc.t("Proveedor", "Provider"),
+            Button("Add provider", systemImage: "plus") {
+                routes.append(InferenceRoute(name: "Provider",
                                              dialect: .openAI, baseURL: "", modelID: ""))
                 persist()
             }
@@ -51,8 +49,7 @@ struct RemoteProvidersSection: View {
             }
 
             if activeSelection.isEmpty && !routes.isEmpty {
-                Label(loc.t("Sin ruta activa: el chat responde con el motor local aunque los proveedores estén configurados.",
-                            "No active route: chat answers with the local engine even though providers are configured."),
+                Label("No active route: chat answers with the local engine even though providers are configured.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -60,8 +57,7 @@ struct RemoteProvidersSection: View {
             }
 
             if InferenceRoutes.legacySharedKeyPresent {
-                Label(loc.t("Los proveedores sin clave propia usan la clave compartida heredada; guarda una clave por proveedor para migrarla.",
-                            "Providers without their own key fall back to the inherited shared key; save a per-provider key to migrate off it."),
+                Label("Providers without their own key fall back to the inherited shared key; save a per-provider key to migrate off it.",
                       systemImage: "key.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -80,10 +76,10 @@ struct RemoteProvidersSection: View {
     }
 
     private var routeOptions: [KestrelDropdown<String>.Option] {
-        [.init(value: "", title: loc.t("Motor local", "Local engine"))]
+        [.init(value: "", title: "Local engine")]
             + routes.map { route in
-                let label = route.name.isEmpty ? route.dialect.title.1 : route.name
-                let ready = route.isConfigured ? "" : loc.t(" (incompleta)", " (incomplete)")
+                let label = route.name.isEmpty ? route.dialect.title : route.name
+                let ready = route.isConfigured ? "" : " (incomplete)"
                 return .init(value: route.id.uuidString, title: label + ready)
             }
     }
@@ -91,13 +87,13 @@ struct RemoteProvidersSection: View {
     @ViewBuilder private func routeEditor(_ route: Binding<InferenceRoute>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                TextField(loc.t("Nombre", "Name"), text: route.name)
+                TextField("Name", text: route.name)
                     .textFieldStyle(.roundedBorder)
                     .font(.callout.weight(.medium))
                     .onChange(of: route.wrappedValue.name) { _, _ in persist() }
                 Picker("", selection: route.dialect) {
                     ForEach([InferenceDialect.openAI, .anthropic]) { dialect in
-                        Text(loc.t(dialect.title.0, dialect.title.1)).tag(dialect)
+                        Text(dialect.title).tag(dialect)
                     }
                 }
                 .labelsHidden()
@@ -105,26 +101,26 @@ struct RemoteProvidersSection: View {
                 Button(role: .destructive) {
                     routes.removeAll { $0.id == route.wrappedValue.id }
                     persist()
-                } label: { Label(loc.t("Borrar", "Delete"), systemImage: "trash") }
+                } label: { Label("Delete", systemImage: "trash") }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .tint(.red)
-                    .accessibilityLabel(loc.t("Eliminar el proveedor", "Delete the provider"))
+                    .accessibilityLabel("Delete the provider")
             }
-            TextField(loc.t("https://proveedor.example.com/v1", "https://provider.example.com/v1"),
+            TextField("https://provider.example.com/v1",
                       text: route.baseURL)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
                 .autocorrectionDisabled()
                 .onChange(of: route.wrappedValue.baseURL) { _, _ in persist() }
             HStack {
-                TextField(loc.t("ID del modelo (lo pone el proveedor)", "Model id (from the provider)"),
+                TextField("Model id (from the provider)",
                           text: route.modelID)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
                     .autocorrectionDisabled()
                     .onChange(of: route.wrappedValue.modelID) { _, _ in persist() }
-                Button(loc.t("Probar", "Test")) { Task { await test(route.wrappedValue) } }
+                Button("Test") { Task { await test(route.wrappedValue) } }
                     .buttonStyle(.borderless)
                     .disabled(!route.wrappedValue.isConfigured)
             }
@@ -140,13 +136,13 @@ struct RemoteProvidersSection: View {
         let id = route.id.uuidString
         let hasKey = routesWithKeys.contains(id)
         HStack {
-            SecureField(loc.t("Clave API de este proveedor", "API key for this provider"),
+            SecureField("API key for this provider",
                         text: Binding(
                             get: { routeKeyDrafts[id] ?? "" },
                             set: { routeKeyDrafts[id] = $0 }))
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
-            Button(loc.t("Guardar clave", "Save key")) {
+            Button("Save key") {
                 let trimmed = (routeKeyDrafts[id] ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 InferenceRoutes.setAPIKey(trimmed, for: route)
@@ -159,11 +155,10 @@ struct RemoteProvidersSection: View {
             if hasKey {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                    .accessibilityLabel(loc.t("Clave guardada", "Key stored"))
+                    .accessibilityLabel("Key stored")
             }
         }
-        .infoTip(loc.t("La clave se guarda cifrada solo en este Mac (almacén local de secretos de Kestrel), asociada solo a este proveedor, y se envía únicamente a él. No se registra ni se sincroniza.",
-                       "The key is stored on this Mac only (Kestrel's local secret store), scoped to this provider only, and sent only to it. It is never logged or synced."))
+        .infoTip("The key is stored on this Mac only (Kestrel's local secret store), scoped to this provider only, and sent only to it. It is never logged or synced.")
     }
 
     private func persist() {
@@ -172,7 +167,7 @@ struct RemoteProvidersSection: View {
 
     private func test(_ route: InferenceRoute) async {
         guard let base = route.normalizedURL else {
-            testState = TestState(ok: false, message: loc.t("URL no válida.", "Invalid URL."))
+            testState = TestState(ok: false, message: "Invalid URL.")
             return
         }
         let key = InferenceRoutes.apiKey(for: route)
@@ -200,9 +195,9 @@ struct RemoteProvidersSection: View {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let head = String(data: data.prefix(160), encoding: .utf8) ?? ""
             if (200..<300).contains(status) {
-                testState = TestState(ok: true, message: loc.t("Conexión correcta (%@).", "Connection OK (%@).", "\(status)"))
+                testState = TestState(ok: true, message: "Connection OK (\(status)).")
             } else {
-                testState = TestState(ok: false, message: loc.t("El proveedor respondió %@: %@", "Provider answered %@: %@", "\(status)", head))
+                testState = TestState(ok: false, message: "Provider answered \(status): \(head)")
             }
         } catch {
             testState = TestState(ok: false, message: error.localizedDescription)

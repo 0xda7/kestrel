@@ -37,7 +37,6 @@ enum AppInfo {
 }
 
 struct AboutView: View {
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var updates: UpdateChecker
     @State private var showDonate = false
     @State private var showNotes = false
@@ -71,17 +70,15 @@ struct AboutView: View {
                     Text("Kestrel")
                         .font(.system(size: 32, weight: .bold))
                     HStack(spacing: 9) {
-                        Text(loc.t("Versión", "Version") + " " + AppInfo.version)
+                        Text("Version" + " " + AppInfo.version)
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.secondary)
                         updateBadge
                     }
-                    Text(loc.t("Modelos de lenguaje locales con aceleración Metal en Macs Intel con GPU AMD.",
-                               "Local language models with Metal acceleration on Intel Macs with AMD GPUs."))
+                    Text("Local language models with Metal acceleration on Intel Macs with AMD GPUs.")
                         .font(.system(size: 15, weight: .medium))
                         .lineLimit(2)
-                    Text(loc.t("Privado. Rápido. Potente. Kestrel lleva la IA de código abierto a tu equipo con una experiencia nativa y limpia para macOS.",
-                               "Private. Fast. Powerful. Kestrel brings open-source AI to your machine with a clean, native macOS experience."))
+                    Text("Private. Fast. Powerful. Kestrel brings open-source AI to your machine with a clean, native macOS experience.")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
@@ -90,7 +87,7 @@ struct AboutView: View {
                         Button {
                             showNotes = true
                         } label: {
-                            Label(loc.t("Ver notas de la versión", "View release notes"), systemImage: "doc.text")
+                            Label("View release notes", systemImage: "doc.text")
                         }
                         .glassButton()
                         .popover(isPresented: $showNotes, arrowEdge: .bottom) { ReleaseNotesPopover() }
@@ -111,13 +108,13 @@ struct AboutView: View {
 
     @ViewBuilder private var updateBadge: some View {
         if let latest = updates.latestVersion {
-            Text(loc.t("Disponible %@", "%@ available", latest))
+            Text("\(latest) available")
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .foregroundStyle(.orange)
                 .background(Color.orange.opacity(0.12), in: Capsule())
         } else {
-            Text(loc.t("Más reciente", "Latest"))
+            Text("Latest")
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .foregroundStyle(.green)
@@ -131,8 +128,8 @@ struct AboutView: View {
                 Task { await updates.downloadAndInstall() }
             } label: {
                 Label(updates.installing
-                      ? loc.t("Actualizando…", "Updating…")
-                      : loc.t("Descargar %@", "Download %@", latest),
+                      ? "Updating…"
+                      : "Download \(latest)",
                       systemImage: updates.installing ? "arrow.down.circle" : "arrow.down.app")
                     .spinningSymbol(updates.installing)
             }
@@ -143,8 +140,8 @@ struct AboutView: View {
                 Task { await updates.check() }
             } label: {
                 Label(updates.checking
-                      ? loc.t("Buscando…", "Checking…")
-                      : loc.t("Buscar actualizaciones", "Check for updates"),
+                      ? "Checking…"
+                      : "Check for updates",
                       systemImage: "arrow.triangle.2.circlepath")
                     .spinningSymbol(updates.checking)
             }
@@ -156,17 +153,17 @@ struct AboutView: View {
     private var benefits: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 0), count: 4), spacing: 0) {
             AboutBenefit(icon: "shield.checkered", color: .pink,
-                         title: loc.t("100% local", "100% Local"),
-                         detail: loc.t("Tus datos permanecen en tu equipo.", "Your data stays on your machine."))
+                         title: "100% Local",
+                         detail: "Your data stays on your machine.")
             AboutBenefit(icon: "bolt.fill", color: .pink,
-                         title: loc.t("Aceleración Metal", "Metal Acceleration"),
-                         detail: loc.t("Optimizado para Apple Silicon y GPU AMD.", "Optimized for Apple Silicon and AMD GPUs."))
+                         title: "Metal Acceleration",
+                         detail: "Optimized for Apple Silicon and AMD GPUs.")
             AboutBenefit(icon: "shippingbox", color: .blue,
-                         title: loc.t("Código abierto", "Open Source"),
-                         detail: loc.t("Impulsado por la comunidad y modelos abiertos.", "Powered by the community and open models."))
+                         title: "Open Source",
+                         detail: "Powered by the community and open models.")
             AboutBenefit(icon: "lock", color: .green,
-                         title: loc.t("Privacidad primero", "Privacy First"),
-                         detail: loc.t("Sin telemetría ni seguimiento. No necesita la nube.", "No telemetry. No tracking. No cloud required."))
+                         title: "Privacy First",
+                         detail: "No telemetry. No tracking. No cloud required.")
         }
         .padding(.vertical, 8)
         .cardSurface()
@@ -185,7 +182,7 @@ struct AboutView: View {
     }
 
     private var developerCard: some View {
-        AboutCard(icon: "person.2", title: loc.t("Desarrollador", "Developer")) {
+        AboutCard(icon: "person.2", title: "Developer") {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(AppInfo.developerName).font(.system(size: 14, weight: .semibold))
@@ -197,7 +194,7 @@ struct AboutView: View {
                 }
                 .glassButton()
                 Button { showDonate = true } label: {
-                    Label(loc.t("Donar", "Donate"), systemImage: "heart.fill")
+                    Label("Donate", systemImage: "heart.fill")
                 }
                 .glassButton(prominent: true)
                 .popover(isPresented: $showDonate, arrowEdge: .bottom) { DonateView() }
@@ -206,14 +203,14 @@ struct AboutView: View {
     }
 
     private var creditsCard: some View {
-        AboutCard(icon: "hands.clap", title: loc.t("Créditos", "Credits")) {
+        AboutCard(icon: "hands.clap", title: "Credits") {
             VStack(spacing: 0) {
-                AboutLinkRow(icon: nil, title: "llama.cpp", detail: "ggml-org · " + loc.t("motor de inferencia", "inference engine")) {
+                AboutLinkRow(icon: nil, title: "llama.cpp", detail: "ggml-org · " + "inference engine") {
                     open("https://github.com/ggml-org/llama.cpp")
                 }
                 Divider()
                 AboutLinkRow(icon: nil, title: "iRon-Llama (Basten7)",
-                             detail: loc.t("Parches Metal para GPU AMD en Mac Intel", "Metal patches for AMD dGPU on Intel Mac")) {
+                             detail: "Metal patches for AMD dGPU on Intel Mac") {
                     open("https://github.com/Basten7/iRon-Llama-RC1")
                 }
             }
@@ -221,34 +218,34 @@ struct AboutView: View {
     }
 
     private var projectLinksCard: some View {
-        AboutCard(icon: "link", title: loc.t("Enlaces del proyecto", "Project links")) {
+        AboutCard(icon: "link", title: "Project links") {
             VStack(spacing: 0) {
                 AboutLinkRow(icon: "chevron.left.forwardslash.chevron.right",
-                             title: loc.t("Repositorio de GitHub", "GitHub repository")) { open(AppInfo.repositoryURL) }
+                             title: "GitHub repository") { open(AppInfo.repositoryURL) }
                 Divider()
                 AboutLinkRow(icon: "exclamationmark.triangle",
-                             title: loc.t("Reportar un problema", "Report an issue")) { open(AppInfo.issuesURL) }
+                             title: "Report an issue") { open(AppInfo.issuesURL) }
                 Divider()
                 AboutLinkRow(icon: "lightbulb",
-                             title: loc.t("Solicitar una función", "Request a feature")) { open(AppInfo.featureRequestURL) }
+                             title: "Request a feature") { open(AppInfo.featureRequestURL) }
                 Divider()
                 AboutLinkRow(icon: "bubble.left.and.bubble.right",
-                             title: loc.t("Debates", "Discussions")) { open(AppInfo.discussionsURL) }
+                             title: "Discussions") { open(AppInfo.discussionsURL) }
             }
         }
     }
 
     private var systemInformation: some View {
         let hardware = AboutHardware.snapshot
-        return AboutCard(icon: "desktopcomputer", title: loc.t("Información del sistema", "System information"),
-                         subtitle: loc.t("Tu entorno actual.", "Your current environment.")) {
+        return AboutCard(icon: "desktopcomputer", title: "System information",
+                         subtitle: "Your current environment.") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Spacer()
                     Button {
                         copySystemInformation(hardware)
                     } label: {
-                        Label(copied ? loc.t("Copiado", "Copied") : loc.t("Copiar información", "Copy system info"),
+                        Label(copied ? "Copied" : "Copy system info",
                               systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
                     .glassButton()
@@ -256,10 +253,10 @@ struct AboutView: View {
                 .padding(.top, -38)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
                     AboutSystemMetric(icon: "apple.logo", title: "macOS", value: hardware.osVersion)
-                    AboutSystemMetric(icon: "cpu", title: loc.t("Chip", "Chip"),
+                    AboutSystemMetric(icon: "cpu", title: "Chip",
                                       value: hardware.arch == "arm64" ? "Apple Silicon" : "Intel Mac")
                     AboutSystemMetric(icon: "display", title: "GPU", value: hardware.bestGPU?.name ?? "—")
-                    AboutSystemMetric(icon: "memorychip", title: loc.t("Memoria", "Memory"),
+                    AboutSystemMetric(icon: "memorychip", title: "Memory",
                                       value: String(format: "%.0f GB", hardware.ramGB))
                 }
             }

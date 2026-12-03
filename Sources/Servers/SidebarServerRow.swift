@@ -7,7 +7,6 @@ import SwiftUI
 struct SidebarServerRow: View {
     @ObservedObject var server: ServerController
     @EnvironmentObject private var control: ControlPanelState
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var manager: ServerManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SettingsKeys.modelPath) private var modelPath = ""
@@ -22,7 +21,7 @@ struct SidebarServerRow: View {
                 HStack(spacing: 12) {
                     Image(systemName: server.state == .running ? "circle.fill" : "circle")
                         .font(.system(size: 9)).foregroundStyle(server.state == .running ? .green : .secondary)
-                    Text(path.isEmpty ? manager.displayName(for: server, loc: loc) : ModelName.forPath(path).title)
+                    Text(path.isEmpty ? manager.displayName(for: server) : ModelName.forPath(path).title)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -41,7 +40,7 @@ struct SidebarServerRow: View {
         }
         .background(control.section == .dashboard && control.serverAnchor == server.id ? WorkspaceStyle.inset : .clear,
                     in: RoundedRectangle(cornerRadius: 8))
-        .help(manager.displayName(for: server, loc: loc))
+        .help(manager.displayName(for: server))
         .accessibilityAddTraits(control.section == .dashboard && control.serverAnchor == server.id ? .isSelected : [])
     }
 

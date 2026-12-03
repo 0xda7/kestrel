@@ -5,7 +5,6 @@
 import SwiftUI
 
 struct MCPSettingsSection: View {
-    @EnvironmentObject private var loc: Localizer
     @State private var servers: [MCPServer] = []
     @State private var editing: MCPServer?
     @State private var testingID: UUID?
@@ -17,12 +16,11 @@ struct MCPSettingsSection: View {
         VStack(alignment: .leading, spacing: 12) {
             if storeUnreadable {
                 HStack(spacing: 10) {
-                    Label(loc.t("La configuración MCP guardada no se puede leer. Se conserva intacta y el guardado queda desactivado hasta que la reemplaces.",
-                                "The stored MCP configuration cannot be read. It is kept untouched, and saving stays off until you replace it."),
+                    Label("The stored MCP configuration cannot be read. It is kept untouched, and saving stays off until you replace it.",
                           systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                     Spacer()
-                    Button(loc.t("Reemplazar", "Replace")) {
+                    Button("Replace") {
                         MCPServerStore.acknowledgeUnreadableStore()
                         storeUnreadable = false
                     }
@@ -38,15 +36,14 @@ struct MCPSettingsSection: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(loc.t("Sin servidores MCP", "No MCP servers"))
+                        Text("No MCP servers")
                             .font(.callout.weight(.medium))
-                        Text(loc.t("Añade un servidor para usar sus herramientas en el chat.",
-                                   "Add a server to use its tools in chat."))
+                        Text("Add a server to use its tools in chat.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(loc.t("Añadir", "Add"), systemImage: "plus") {
+                    Button("Add", systemImage: "plus") {
                         editing = MCPServer(name: "MCP", url: "http://127.0.0.1:3000/mcp")
                     }
                     .glassButton()
@@ -74,16 +71,16 @@ struct MCPSettingsSection: View {
                         }
                         Spacer()
                         if testingID == server.id { ProgressView().controlSize(.small) }
-                        Button(loc.t("Probar", "Test"), systemImage: "stethoscope") {
+                        Button("Test", systemImage: "stethoscope") {
                             test(server)
                         }
                         .labelStyle(.iconOnly).buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
-                        .help(loc.t("Probar conexión", "Test connection"))
-                        Button(loc.t("Editar", "Edit"), systemImage: "pencil") { editing = server }
+                        .help("Test connection")
+                        Button("Edit", systemImage: "pencil") { editing = server }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
-                        Button(loc.t("Eliminar", "Delete"), systemImage: "trash", role: .destructive) {
+                        Button("Delete", systemImage: "trash", role: .destructive) {
                             delete(server)
                         }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
@@ -96,20 +93,18 @@ struct MCPSettingsSection: View {
             }
             HStack(spacing: 8) {
                 if !servers.isEmpty {
-                    Button(loc.t("Añadir servidor MCP", "Add MCP server"), systemImage: "plus") {
+                    Button("Add MCP server", systemImage: "plus") {
                         editing = MCPServer(name: "MCP", url: "http://127.0.0.1:3000/mcp")
                     }
                     .glassButton()
                 }
-                Button(loc.t("Importar configuración…", "Import configuration…"), systemImage: "doc.on.clipboard") {
+                Button("Import configuration…", systemImage: "doc.on.clipboard") {
                     importing = true
                 }
                 .glassButton()
-                .help(loc.t("Pega el bloque \"mcpServers\" que usan otros clientes MCP y se añaden todos de una vez.",
-                            "Paste the \"mcpServers\" block other MCP clients use and they are all added at once."))
+                .help("Paste the \"mcpServers\" block other MCP clients use and they are all added at once.")
             }
-            Text(loc.t("Las cabeceras de autenticación se guardan en el Llavero de macOS. Las herramientas MCP usan la misma autorización por llamada que las herramientas locales.",
-                       "Authentication headers are stored in the macOS Keychain. MCP tools use the same per-call permission flow as local tools."))
+            Text("Authentication headers are stored in the macOS Keychain. MCP tools use the same per-call permission flow as local tools.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,7 +123,6 @@ struct MCPSettingsSection: View {
                 }
                 persist()
             }
-            .environmentObject(loc)
         }
         .sheet(item: $editing) { server in
             MCPServerEditor(server: server) { updated, headers in
@@ -145,7 +139,6 @@ struct MCPSettingsSection: View {
                 persist()
                 Task { await KestrelMCPService.shared.disconnect(updated.id) }
             }
-            .environmentObject(loc)
         }
     }
 
@@ -160,7 +153,7 @@ struct MCPSettingsSection: View {
 
     private func test(_ server: MCPServer) {
         testingID = server.id
-        status[server.id] = loc.t("Conectando…", "Connecting…")
+        status[server.id] = "Connecting…"
         Task {
             await KestrelMCPService.shared.disconnect(server.id)
             let tools = await KestrelMCPService.shared.discoverTools()
@@ -168,9 +161,8 @@ struct MCPSettingsSection: View {
                 testingID = nil
                 let count = tools.filter { $0.mcpServerID == server.id }.count
                 status[server.id] = count > 0
-                    ? loc.t("Conectado · %@ herramientas", "Connected · %@ tools", "\(count)")
-                    : loc.t("Sin herramientas o conexión fallida; revisa el registro.",
-                            "No tools or connection failed; check the log.")
+                    ? "Connected · \(count) tools"
+                    : "No tools or connection failed; check the log."
             }
         }
     }
@@ -178,7 +170,6 @@ struct MCPSettingsSection: View {
 
 private struct MCPServerEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var loc: Localizer
     @State private var server: MCPServer
     @State private var headers: String
     @State private var validationError: String?
@@ -198,12 +189,12 @@ private struct MCPServerEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     SettingsRowGroup {
-                        SettingsRow(icon: "tag", title: loc.t("Nombre", "Name")) {
-                            TextField(loc.t("Nombre del servidor", "Server name"), text: $server.name)
+                        SettingsRow(icon: "tag", title: "Name") {
+                            TextField("Server name", text: $server.name)
                                 .workspaceTextField(width: 310)
                         }
                         SettingsRow(icon: "point.3.connected.trianglepath.dotted",
-                                    title: loc.t("Transporte", "Transport"),
+                                    title: "Transport",
                                     help: transportHelp) {
                             KestrelDropdown(selection: $server.transport,
                                          options: transportOptions,
@@ -211,15 +202,14 @@ private struct MCPServerEditor: View {
                                          maximumListHeight: 250)
                         }
                         if server.transport.isLocal {
-                            SettingsRow(icon: "terminal", title: loc.t("Comando", "Command"),
-                                        help: loc.t("Ruta del ejecutable, o su nombre si está en el PATH.",
-                                                    "Path to the executable, or its name when it is on the PATH.")) {
+                            SettingsRow(icon: "terminal", title: "Command",
+                                        help: "Path to the executable, or its name when it is on the PATH.") {
                                 TextField("/usr/local/bin/server", text: $server.command)
                                     .font(.system(.caption, design: .monospaced))
                                     .workspaceTextField(width: 310)
                             }
-                            SettingsRow(icon: "folder", title: loc.t("Carpeta de trabajo", "Working directory"),
-                                        subtitle: loc.t("Opcional", "Optional")) {
+                            SettingsRow(icon: "folder", title: "Working directory",
+                                        subtitle: "Optional") {
                                 TextField("/path/to/project", text: $server.workingDirectory)
                                     .font(.system(.caption, design: .monospaced))
                                     .workspaceTextField(width: 310)
@@ -231,8 +221,8 @@ private struct MCPServerEditor: View {
                                     .workspaceTextField(width: 310)
                             }
                         }
-                        SettingsRow(icon: "clock", title: loc.t("Tiempo de espera", "Timeout"),
-                                    subtitle: loc.t("Entre 5 y 600 segundos", "Between 5 and 600 seconds")) {
+                        SettingsRow(icon: "clock", title: "Timeout",
+                                    subtitle: "Between 5 and 600 seconds") {
                             timeoutControl
                         }
                     }
@@ -240,8 +230,7 @@ private struct MCPServerEditor: View {
                     if server.transport.isLocal { localArgumentsCard } else { headersCard }
 
                     if server.transport.isLocal {
-                        notice(loc.t("Este servidor se ejecuta en tu equipo con tus permisos. Añade solo programas en los que confíes.",
-                                     "This server runs on your machine with your permissions. Only add programs you trust."),
+                        notice("This server runs on your machine with your permissions. Only add programs you trust.",
                                icon: "exclamationmark.triangle", color: .orange)
                     }
                     if let validationError {
@@ -263,10 +252,9 @@ private struct MCPServerEditor: View {
         HStack(spacing: 13) {
             SectionGlyph(systemName: "point.3.connected.trianglepath.dotted")
             VStack(alignment: .leading, spacing: 3) {
-                Text(loc.t("Servidor MCP", "MCP server"))
+                Text("MCP server")
                     .font(.title3.weight(.semibold))
-                Text(loc.t("Conecta herramientas locales o remotas con el chat.",
-                           "Connect local or remote tools to Chat."))
+                Text("Connect local or remote tools to Chat.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
@@ -278,10 +266,10 @@ private struct MCPServerEditor: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Spacer()
-            Button(loc.t("Cancelar", "Cancel")) { dismiss() }
+            Button("Cancel") { dismiss() }
                 .glassButton()
                 .keyboardShortcut(.cancelAction)
-            Button(loc.t("Guardar", "Save"), systemImage: "checkmark") { validateAndSave() }
+            Button("Save", systemImage: "checkmark") { validateAndSave() }
                 .glassButton(prominent: true)
                 .keyboardShortcut(.defaultAction)
         }
@@ -291,10 +279,10 @@ private struct MCPServerEditor: View {
 
     private var transportOptions: [KestrelDropdown<MCPTransport>.Option] {
         [
-            .init(value: .automatic, title: loc.t("Automático", "Automatic"),
-                  subtitle: loc.t("Detecta el protocolo", "Detects the protocol"), systemImage: "wand.and.stars"),
-            .init(value: .stdio, title: loc.t("Local (stdio)", "Local (stdio)"),
-                  subtitle: loc.t("Ejecuta un programa local", "Runs a local program"), systemImage: "terminal"),
+            .init(value: .automatic, title: "Automatic",
+                  subtitle: "Detects the protocol", systemImage: "wand.and.stars"),
+            .init(value: .stdio, title: "Local (stdio)",
+                  subtitle: "Runs a local program", systemImage: "terminal"),
             .init(value: .streamableHTTP, title: "Streamable HTTP", systemImage: "network"),
             .init(value: .serverSentEvents, title: "SSE", systemImage: "dot.radiowaves.left.and.right"),
             .init(value: .webSocket, title: "WebSocket", systemImage: "arrow.left.arrow.right"),
@@ -302,8 +290,7 @@ private struct MCPServerEditor: View {
     }
 
     private var transportHelp: String {
-        loc.t("«Local (stdio)» ejecuta un programa del equipo y se comunica por sus tuberías. Los demás transportes se conectan a una URL.",
-              "“Local (stdio)” runs a program on this Mac and communicates over its pipes. The other transports connect to a URL.")
+        "“Local (stdio)” runs a program on this Mac and communicates over its pipes. The other transports connect to a URL."
     }
 
     private var timeoutControl: some View {
@@ -313,7 +300,7 @@ private struct MCPServerEditor: View {
             }
             .buttonStyle(GlassIconButtonStyle())
             .disabled(server.timeoutSeconds <= 5)
-            .iconHelp(loc.t("Reducir tiempo de espera", "Decrease timeout"))
+            .iconHelp("Decrease timeout")
             Text("\(server.timeoutSeconds) s")
                 .font(.system(.caption, design: .monospaced).weight(.semibold))
                 .frame(width: 58)
@@ -322,16 +309,15 @@ private struct MCPServerEditor: View {
             }
             .buttonStyle(GlassIconButtonStyle())
             .disabled(server.timeoutSeconds >= 600)
-            .iconHelp(loc.t("Aumentar tiempo de espera", "Increase timeout"))
+            .iconHelp("Increase timeout")
         }
     }
 
     private var localArgumentsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(loc.t("Argumentos", "Arguments"), systemImage: "list.bullet.rectangle")
+            Label("Arguments", systemImage: "list.bullet.rectangle")
                 .font(.callout.weight(.semibold))
-            Text(loc.t("Uno por línea; los argumentos con espacios permanecen completos.",
-                       "One per line; arguments containing spaces stay intact."))
+            Text("One per line; arguments containing spaces stay intact.")
                 .font(.caption).foregroundStyle(.secondary)
             TextEditor(text: argumentsText)
                 .font(.system(.caption, design: .monospaced))
@@ -344,10 +330,9 @@ private struct MCPServerEditor: View {
 
     private var headersCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(loc.t("Cabeceras HTTP", "HTTP headers"), systemImage: "lock.shield")
+            Label("HTTP headers", systemImage: "lock.shield")
                 .font(.callout.weight(.semibold))
-            Text(loc.t("Objeto JSON opcional. Las credenciales se guardan en el Llavero de macOS.",
-                       "Optional JSON object. Credentials are stored in the macOS Keychain."))
+            Text("Optional JSON object. Credentials are stored in the macOS Keychain.")
                 .font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $headers)
                 .font(.system(.caption, design: .monospaced))
@@ -380,7 +365,7 @@ private struct MCPServerEditor: View {
         if server.transport.isLocal {
             server.command = server.command.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !server.command.isEmpty else {
-                validationError = loc.t("Indica el programa que hay que lanzar.", "Name the program to launch.")
+                validationError = "Name the program to launch."
                 return
             }
             server.name = server.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -390,15 +375,14 @@ private struct MCPServerEditor: View {
         }
         guard let url = URL(string: server.url), let scheme = url.scheme?.lowercased(),
               ["http", "https", "ws", "wss"].contains(scheme) else {
-            validationError = loc.t("Introduce una URL MCP válida.", "Enter a valid MCP URL.")
+            validationError = "Enter a valid MCP URL."
             return
         }
         let trimmed = headers.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             guard let data = trimmed.data(using: .utf8),
                   (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
-                validationError = loc.t("Las cabeceras deben ser un objeto JSON.",
-                                        "Headers must be a JSON object.")
+                validationError = "Headers must be a JSON object."
                 return
             }
         }
@@ -411,7 +395,6 @@ private struct MCPServerEditor: View {
 
 private struct MCPConfigImportSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var loc: Localizer
     @State private var text = ""
     @State private var error: String?
     let add: ([MCPServer]) -> Void
@@ -421,9 +404,9 @@ private struct MCPConfigImportSheet: View {
             HStack(spacing: 13) {
                 SectionGlyph(systemName: "doc.on.clipboard")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(loc.t("Importar servidores MCP", "Import MCP servers"))
+                    Text("Import MCP servers")
                         .font(.title3.weight(.semibold))
-                    Text(loc.t("Admite servidores locales y remotos.", "Supports local and remote servers."))
+                    Text("Supports local and remote servers.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -434,8 +417,7 @@ private struct MCPConfigImportSheet: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 10) {
-                Text(loc.t("Pega el bloque de configuración «mcpServers» de otro cliente MCP.",
-                           "Paste the “mcpServers” configuration block from another MCP client."))
+                Text("Paste the “mcpServers” configuration block from another MCP client.")
                     .font(.callout).foregroundStyle(.secondary)
                 TextEditor(text: $text)
                     .font(.system(.caption, design: .monospaced))
@@ -453,9 +435,9 @@ private struct MCPConfigImportSheet: View {
 
             HStack(spacing: 10) {
                 Spacer()
-                Button(loc.t("Cancelar", "Cancel")) { dismiss() }
+                Button("Cancel") { dismiss() }
                     .glassButton().keyboardShortcut(.cancelAction)
-                Button(loc.t("Importar", "Import"), systemImage: "square.and.arrow.down") { load() }
+                Button("Import", systemImage: "square.and.arrow.down") { load() }
                     .glassButton(prominent: true).keyboardShortcut(.defaultAction)
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

@@ -131,7 +131,6 @@ struct NativeChatView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.chatFontScale) private var chatFontScale
     @EnvironmentObject var server: ServerController
-    @EnvironmentObject var loc: Localizer
     @EnvironmentObject var chat: ChatStore
     @EnvironmentObject var merlin: MerlinChatService
     @EnvironmentObject var models: ModelStore
@@ -270,20 +269,20 @@ struct NativeChatView: View {
     private var effectiveReasoningEffort: String { supportedReasoningEffort(reasoningEffort) }
 
     private var modelDefaultEffortLabel: String {
-        let label = loc.t("Predeterminado del modelo", "Model default")
+        let label = "Model default"
         guard let value = modelModalities?.reasoning?.modelDefault, !value.isEmpty else { return label }
         return label + " · " + value
     }
 
     private func reasoningEffortLabel(_ level: String) -> String {
         switch level {
-        case "none", "no_think": loc.t("Sin razonamiento", "No reasoning")
-        case "minimal": loc.t("Mínimo · sin presupuesto", "Minimal · no budget")
-        case "low": loc.t("Bajo · 512 tokens", "Low · 512 tokens")
-        case "medium": loc.t("Medio · 2.048 tokens", "Medium · 2,048 tokens")
-        case "high": loc.t("Alto · 8.192 tokens", "High · 8,192 tokens")
-        case "xhigh": loc.t("Muy alto · sin presupuesto", "Very high · no budget")
-        case "max": loc.t("Máximo · sin presupuesto", "Maximum · no budget")
+        case "none", "no_think": "No reasoning"
+        case "minimal": "Minimal · no budget"
+        case "low": "Low · 512 tokens"
+        case "medium": "Medium · 2,048 tokens"
+        case "high": "High · 8,192 tokens"
+        case "xhigh": "Very high · no budget"
+        case "max": "Maximum · no budget"
         default: level
         }
     }
@@ -363,17 +362,15 @@ struct NativeChatView: View {
             }
             .sheet(item: $promptConversation) { c in
                 PromptEditorSheet(
-                    title: loc.t("Prompt de esta conversación", "This conversation's prompt"),
-                    hint: loc.t("Sustituye al prompt del proyecto y al global solo en esta conversación. Vacío = heredar.",
-                                "Overrides the project and global prompts for this conversation only. Empty = inherit."),
+                    title: "This conversation's prompt",
+                    hint: "Overrides the project and global prompts for this conversation only. Empty = inherit.",
                     initial: c.systemPrompt ?? ""
                 ) { chat.setConversationPrompt(c, $0) }
             }
             .sheet(item: $promptProject) { p in
                 PromptEditorSheet(
-                    title: loc.t("Prompt del proyecto \"%@\"", "Project prompt for \"%@\"", "\(p.name)"),
-                    hint: loc.t("Lo heredan todas las conversaciones del proyecto que no tengan prompt propio.",
-                                "Inherited by every conversation in the project without its own prompt."),
+                    title: "Project prompt for \"\(p.name)\"",
+                    hint: "Inherited by every conversation in the project without its own prompt.",
                     initial: p.systemPrompt
                 ) { chat.setProjectPrompt(p, $0) }
             }
@@ -383,7 +380,6 @@ struct NativeChatView: View {
                         chat.setConversationPrompt(current, rendered)
                     }
                 }, workingDirectory: chat.effectiveWorkingDirectory(for: chat.current?.id))
-                .environmentObject(loc)
             }
             .sheet(isPresented: $showMCPBrowser) {
                 MCPBrowserView(
@@ -395,7 +391,6 @@ struct NativeChatView: View {
                     insertPrompt: { value in
                         draft = [draft, value].filter { !$0.isEmpty }.joined(separator: "\n\n")
                     })
-                    .environmentObject(loc)
             }
             .sheet(item: $previewAttachment) { attachment in
                 MediaAttachmentPreview(attachment: attachment)
@@ -406,7 +401,6 @@ struct NativeChatView: View {
                     chat.forkConversation(at: message.id, title: title,
                                           includeAttachments: includeAttachments)
                 }
-                .environmentObject(loc)
             }
             .environment(\.openURL, OpenURLAction { url in
                 let raw = url.scheme == nil ? "https://\(url.absoluteString)" : url.absoluteString
@@ -458,17 +452,17 @@ struct NativeChatView: View {
                 if let active {
                     Text(active)
                     if missing {
-                        Text(loc.t("La carpeta ya no existe", "That folder no longer exists"))
+                        Text("That folder no longer exists")
                     }
                     Divider()
                 }
-                Button(loc.t("Elegir carpeta de este chat…", "Pick this chat's folder…")) {
+                Button("Pick this chat's folder…") {
                     pickConversationFolder()
                 }
                 if own != nil {
                     Button(inherited == nil
-                           ? loc.t("Quitar carpeta", "Clear folder")
-                           : loc.t("Heredar la del proyecto", "Inherit the project's")) {
+                           ? "Clear folder"
+                           : "Inherit the project's") {
                         if let c = chat.current { chat.setConversationWorkingDirectory(c, nil) }
                     }
                 }
@@ -478,7 +472,7 @@ struct NativeChatView: View {
                           : active == nil ? "folder.badge.questionmark" : "folder.fill")
                         .font(.system(size: 10, weight: .medium))
                     Text(active.map { URL(fileURLWithPath: $0).lastPathComponent }
-                         ?? loc.t("Sin carpeta", "No folder"))
+                         ?? "No folder")
                         .lineLimit(1)
                 }
                 .font(.caption.weight(.medium))
@@ -494,16 +488,12 @@ struct NativeChatView: View {
             .menuIndicator(.hidden).fixedSize()
             .tint(.secondary)
             .help(missing
-                  ? loc.t("La carpeta ya no existe: las herramientas fallarán hasta que elijas otra.",
-                          "That folder no longer exists: the tools will fail until you pick another.")
+                  ? "That folder no longer exists: the tools will fail until you pick another."
                   : own != nil
-                  ? loc.t("Carpeta de esta conversación para las herramientas.",
-                          "This conversation's folder for the tools.")
+                  ? "This conversation's folder for the tools."
                   : active != nil
-                    ? loc.t("Carpeta heredada del proyecto. Haz clic para fijar una propia.",
-                            "Folder inherited from the project. Click to pin its own.")
-                    : loc.t("Sin carpeta para las herramientas. Haz clic para elegir una.",
-                            "No folder for the tools. Click to pick one."))
+                    ? "Folder inherited from the project. Click to pin its own."
+                    : "No folder for the tools. Click to pick one.")
         }
     }
 
@@ -511,17 +501,17 @@ struct NativeChatView: View {
         HStack(spacing: 8) {
             if let p = chat.project(id: chat.current?.projectID) {
                 Menu {
-                    Button(loc.t("Quitar del proyecto", "Remove from project")) {
+                    Button("Remove from project") {
                         if let c = chat.current { chat.move(c, toProject: nil) }
                     }
-                    Button(loc.t("Prompt del proyecto…", "Project prompt…")) { promptProject = p }
+                    Button("Project prompt…") { promptProject = p }
                     Button(p.workingDirectory == nil
-                           ? loc.t("Carpeta del proyecto…", "Project folder…")
-                           : loc.t("Cambiar carpeta del proyecto…", "Change project folder…")) {
+                           ? "Project folder…"
+                           : "Change project folder…") {
                         chat.pickProjectWorkingDirectory(p)
                     }
                     if p.workingDirectory != nil {
-                        Button(loc.t("Quitar carpeta del proyecto", "Clear project folder")) {
+                        Button("Clear project folder") {
                             chat.setProjectWorkingDirectory(p, nil)
                         }
                     }
@@ -544,9 +534,9 @@ struct NativeChatView: View {
                 .menuStyle(.button).buttonStyle(.plain)
                 .menuIndicator(.hidden).fixedSize()
                 .tint(.secondary)
-                .help(loc.t("Proyecto de esta conversación.", "This conversation's project."))
+                .help("This conversation's project.")
             }
-            TextField(loc.t("Título de la conversación", "Conversation title"),
+            TextField("Conversation title",
                       text: $headerTitle)
                 .textFieldStyle(.plain)
                 .font(.callout.weight(.medium))
@@ -555,8 +545,7 @@ struct NativeChatView: View {
                 }
                 .task(id: chat.currentID) { syncHeaderTitle() }
                 .onChange(of: chat.current?.title) { syncHeaderTitle() }
-                .help(loc.t("Haz clic para renombrar la conversación (Enter guarda).",
-                            "Click to rename the conversation (Enter saves)."))
+                .help("Click to rename the conversation (Enter saves).")
             Spacer()
             workingDirectoryChip
             if let branches = chat.current?.branches, branches.count > 1,
@@ -567,10 +556,10 @@ struct NativeChatView: View {
                             chat.switchBranch(branch.id)
                         } label: {
                             if branch.id == chat.current?.activeBranchID {
-                                Label(loc.t("Rama %@", "Branch %@", "\(index + 1)"),
+                                Label("Branch \(index + 1)",
                                       systemImage: "checkmark")
                             } else {
-                                Text(loc.t("Rama %@", "Branch %@", "\(index + 1)"))
+                                Text("Branch \(index + 1)")
                             }
                         }
                     }
@@ -579,8 +568,7 @@ struct NativeChatView: View {
                         .font(.caption)
                 }
                 .menuStyle(.button)
-                .help(loc.t("Cambiar entre respuestas y ediciones alternativas sin salir del chat.",
-                            "Switch between alternate responses and edits without leaving the chat."))
+                .help("Switch between alternate responses and edits without leaving the chat.")
             }
             if !(chat.current?.systemPrompt ?? "").isEmpty {
                 Button {
@@ -589,9 +577,8 @@ struct NativeChatView: View {
                     Image(systemName: "text.bubble.fill").font(.caption)
                 }
                 .buttonStyle(.borderless).foregroundStyle(.secondary)
-                .accessibilityLabel(loc.t("Prompt de esta conversación", "This conversation's prompt"))
-                .help(loc.t("Esta conversación tiene prompt propio; clic para editarlo.",
-                            "This conversation has its own prompt; click to edit it."))
+                .accessibilityLabel("This conversation's prompt")
+                .help("This conversation has its own prompt; click to edit it.")
             }
         }
         .padding(.horizontal, 14)
@@ -684,13 +671,11 @@ struct NativeChatView: View {
                     turnsUsed: chat.pendingAgentContinuation?.turnsUsed,
                     turnLimit: chat.pendingAgentContinuation?.turnLimit,
                     toolsExecuted: chat.pendingAgentContinuation?.toolsExecuted)
-                    .environmentObject(loc)
                     .flippedUpsideDown()
             }
             if let request = chat.pendingToolPermission,
                request.conversationID == chat.currentID {
                 ToolPermissionCard(request: request) { chat.respondToToolPermission($0) }
-                    .environmentObject(loc)
                     .flippedUpsideDown()
             }
             if let err = chat.lastError {
@@ -754,12 +739,10 @@ struct NativeChatView: View {
             && msg.id == chat.current?.messages.last(where: { $0.role == "user" })?.id
         VStack(alignment: .leading, spacing: 14) {
             if msg.id == compactionBoundaryID {
-                Label(loc.t("Mensajes anteriores resumidos para liberar contexto",
-                            "Earlier messages summarized to free context"),
+                Label("Earlier messages summarized to free context",
                       systemImage: "archivebox")
                     .font(.caption2).foregroundStyle(.secondary)
-                    .help(loc.t("Lo anterior a esta marca se envía al modelo como un resumen automático; aquí sigue visible íntegro.",
-                                "History above this mark is sent to the model as an automatic summary; it remains fully visible here."))
+                    .help("History above this mark is sent to the model as an automatic summary; it remains fully visible here.")
             }
             if chat.generating && chat.current?.id == chat.generatingConvID
                 && isNewest && msg.role == "assistant" {
@@ -827,26 +810,23 @@ struct NativeChatView: View {
         .buttonStyle(.plain)
         .padding(14)
         .help(writingBehind
-              ? loc.t("La respuesta sigue escribiéndose fuera de pantalla; ir al final y volver a seguirla.",
-                      "The answer is still being written off screen; jump to the end and follow it again.")
-              : loc.t("Ir al final de la conversación y seguir la respuesta.",
-                      "Jump to the end of the conversation and follow the response."))
+              ? "The answer is still being written off screen; jump to the end and follow it again."
+              : "Jump to the end of the conversation and follow the response.")
     }
 
     private var emptyChatState: some View {
         ChatEmptyState { action in
             switch action {
             case .ask:
-                draft = loc.t("Ayúdame a explorar una idea.", "Help me explore an idea.")
+                draft = "Help me explore an idea."
                 inputFocused = true
             case .code:
-                draft = loc.t("Ayúdame a escribir y mejorar este código:", "Help me write and improve this code:")
+                draft = "Help me write and improve this code:"
                 inputFocused = true
             case .files:
                 showAttachments = true
             case .summarize:
-                draft = loc.t("Resume este contenido y destaca las ideas principales:",
-                              "Summarize this content and highlight the main ideas:")
+                draft = "Summarize this content and highlight the main ideas:"
                 inputFocused = true
             case .explore:
                 control.openSettings(.chat)
@@ -861,15 +841,13 @@ struct NativeChatView: View {
         VStack(spacing: 8) {
             if let queued = chat.queuedMessage, queued.conversationID == chat.currentID {
                 QueuedMessageBanner(message: queued, cancel: chat.cancelQueuedMessage)
-                    .environmentObject(loc)
             }
             if !attachments.isEmpty { attachmentChips }
             if !images.isEmpty { imageChips }
             if ocrPending > 0 {
                 HStack(spacing: 5) {
                     ProgressView().controlSize(.mini)
-                    Text(loc.t("Procesando PDF en el dispositivo…",
-                               "Processing PDF on device…"))
+                    Text("Processing PDF on device…")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -900,7 +878,7 @@ struct NativeChatView: View {
         }
         .onChange(of: attachments) { scheduleDraftSave() }
         .onChange(of: images) { scheduleDraftSave() }
-            .alert(loc.t("Problema con la voz", "Voice problem"),
+            .alert("Voice problem",
                isPresented: Binding(
                    get: { audioRecorder.error != nil || dictation.error != nil || appleDictation.error != nil },
                    set: {
@@ -939,15 +917,14 @@ struct NativeChatView: View {
             switch server.state {
             case .starting:
                 ProgressView().controlSize(.small)
-                Text(loc.t("Iniciando el servidor… Puedes seguir consultando tus chats.",
-                           "Starting the server… You can keep browsing your chats."))
+                Text("Starting the server… You can keep browsing your chats.")
                     .foregroundStyle(.secondary)
             case .failed(let error):
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                Text(loc.half(error)).lineLimit(2)
+                Text(error).lineLimit(2)
                 Spacer(minLength: 8)
-                Button(loc.t("Reintentar", "Try again")) { server.start(.fromDefaults()) }
+                Button("Try again") { server.start(.fromDefaults()) }
                     .buttonStyle(.borderedProminent)
                     .disabled(modelPath.isEmpty)
             case .stopped:
@@ -956,8 +933,7 @@ struct NativeChatView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "cloud.fill")
                             .foregroundStyle(.secondary)
-                        Text(loc.t("Respondiendo vía proveedor remoto.",
-                                   "Answering via the remote provider."))
+                        Text("Answering via the remote provider.")
                             .foregroundStyle(.secondary)
                     }
                     .font(.callout)
@@ -968,20 +944,18 @@ struct NativeChatView: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Text(modelPath.isEmpty
-                         ? loc.t("Elige un modelo para poder enviar mensajes.",
-                                 "Choose a model before sending messages.")
-                         : loc.t("El servidor está detenido. Puedes consultar y organizar tus chats.",
-                                 "The server is stopped. You can browse and organize your chats."))
+                         ? "Choose a model before sending messages."
+                         : "The server is stopped. You can browse and organize your chats.")
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     if modelPath.isEmpty {
-                        Button(loc.t("Elegir modelo", "Choose model")) {
+                        Button("Choose model") {
                             control.section = .models
                             openWindow(id: "control")
                         }
                         .buttonStyle(.borderedProminent)
                     } else {
-                        Button(loc.t("Iniciar servidor", "Start server"), systemImage: "play.fill") {
+                        Button("Start server", systemImage: "play.fill") {
                             server.start(.fromDefaults())
                         }
                         .buttonStyle(.borderedProminent)
@@ -1028,13 +1002,13 @@ struct NativeChatView: View {
                 if merlin.isRunning {
                     ProgressView()
                         .controlSize(.small)
-                    Text(loc.t("Ejecutando…", "Running…"))
+                    Text("Running…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     Text(merlinBackendReady
-                         ? loc.t("Listo", "Ready")
-                         : loc.t("Inicia el servidor", "Start server"))
+                         ? "Ready"
+                         : "Start server")
                         .font(.caption)
                         .foregroundStyle(merlinBackendReady ? .secondary : Color.orange)
                 }
@@ -1042,7 +1016,7 @@ struct NativeChatView: View {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ws)])
                     } label: {
-                        Label(loc.t("Espacio de trabajo", "Workspace"), systemImage: "folder")
+                        Label("Workspace", systemImage: "folder")
                             .font(.caption)
                     }
                     .buttonStyle(.borderless)
@@ -1053,7 +1027,7 @@ struct NativeChatView: View {
                     Button {
                         merlin.cancel()
                     } label: {
-                        Label(loc.t("Detener Merlin", "Stop Merlin"), systemImage: "stop.fill")
+                        Label("Stop Merlin", systemImage: "stop.fill")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -1068,7 +1042,7 @@ struct NativeChatView: View {
                         Button {
                             triggerMerlinTask()
                         } label: {
-                            Label(loc.t("Ejecutar Merlin", "Run Merlin Task"), systemImage: "play.fill")
+                            Label("Run Merlin Task", systemImage: "play.fill")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
@@ -1078,13 +1052,12 @@ struct NativeChatView: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.return, modifiers: .command)
-                        .help(loc.t("Ejecuta el texto actual en el agente verificado de Merlin (⌘↩).",
-                                    "Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩)."))
+                        .help("Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩).")
                     } else {
                         Button {
                             triggerMerlinTask()
                         } label: {
-                            Label(loc.t("Ejecutar Merlin", "Run Merlin Task"), systemImage: "play.fill")
+                            Label("Run Merlin Task", systemImage: "play.fill")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
@@ -1093,8 +1066,7 @@ struct NativeChatView: View {
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .help(loc.t("Ejecuta el texto actual en el agente verificado de Merlin (⌘↩).",
-                                    "Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩)."))
+                        .help("Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩).")
                     }
                 }
             }
@@ -1113,13 +1085,11 @@ struct NativeChatView: View {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             inputFocused = true
-            merlinHint = loc.t("Escribe tu tarea abajo y pulsa Ejecutar Merlin (o ⌘↩).",
-                               "Type your task below, then click Run Merlin Task (or press ⌘↩).")
+            merlinHint = "Type your task below, then click Run Merlin Task (or press ⌘↩)."
             return
         }
         guard merlinBackendReady else {
-            merlinHint = loc.t("Inicia el servidor primero para ejecutar Merlin.",
-                               "Start the server first to run a Merlin task.")
+            merlinHint = "Start the server first to run a Merlin task."
             return
         }
         guard !merlin.isRunning else { return }
@@ -1180,17 +1150,12 @@ struct NativeChatView: View {
                 Image(systemName: "gauge.medium")
                     .font(.caption2)
                     .foregroundStyle(tint)
-                Text(loc.t("Contexto: %@ de %@ tokens (%@%%)",
-                           "Context: %@ of %@ tokens (%@%%)",
-                           Self.tokenCountFormatter.string(from: NSNumber(value: used)) ?? "\(used)",
-                           Self.tokenCountFormatter.string(from: NSNumber(value: limit)) ?? "\(limit)",
-                           String(Int((fraction * 100).rounded()))))
+                Text("Context: \(Self.tokenCountFormatter.string(from: NSNumber(value: used)) ?? "\(used)") of \(Self.tokenCountFormatter.string(from: NSNumber(value: limit)) ?? "\(limit)") tokens (\(String(Int((fraction * 100).rounded())))%%)")
                     .font(.caption2)
                     .foregroundStyle(tint)
                 Spacer(minLength: 0)
                 if fraction > 0.7 {
-                    Text(loc.t("El modelo empieza a olvidar el principio; archiva o abre un chat nuevo.",
-                               "The model starts forgetting the beginning; archive or open a new chat."))
+                    Text("The model starts forgetting the beginning; archive or open a new chat.")
                         .font(.caption2)
                         .foregroundStyle(tint)
                         .lineLimit(1)
@@ -1210,7 +1175,7 @@ struct NativeChatView: View {
     private var messageField: some View {
         ZStack(alignment: .topLeading) {
             if draft.isEmpty {
-                Text(loc.t("Escribe tu mensaje…", "Type your message…"))
+                Text("Type your message…")
                     .chatFont(.body)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 5)
@@ -1240,14 +1205,13 @@ struct NativeChatView: View {
             .onPasteCommand(of: [.image, .png, .tiff, .fileURL]) { _ in
                 pasteFromClipboard()
             }
-            .help(loc.t("Intro envía; Mayús+Intro inserta un salto de línea. Los textos pegados grandes se convierten en un adjunto; pegar una imagen (captura) la adjunta si el modelo tiene visión.",
-                        "Return sends; Shift+Return inserts a line break. Large pasted text becomes an attachment; pasting an image (screenshot) attaches it if the model has vision."))
+            .help("Return sends; Shift+Return inserts a line break. Large pasted text becomes an attachment; pasting an image (screenshot) attaches it if the model has vision.")
     }
 
     @ViewBuilder
     private var sendControls: some View {
         if chat.generating {
-            Button(loc.t("Intervenir", "Steer"), systemImage: "arrow.up.circle.fill",
+            Button("Steer", systemImage: "arrow.up.circle.fill",
                    action: send)
                        .labelStyle(.iconOnly)
                 .font(.system(size: 26))
@@ -1256,18 +1220,17 @@ struct NativeChatView: View {
                 .buttonStyle(.borderless)
                 .padding(.bottom, 2)
                 .disabled(!canSend)
-                .help(loc.t("Enviar una intervención: se aplicará al terminar el turno actual del agente.",
-                            "Send a steering message after the agent's current turn."))
-            Button(loc.t("Detener", "Stop"), systemImage: "stop.circle.fill",
+                .help("Send a steering message after the agent's current turn.")
+            Button("Stop", systemImage: "stop.circle.fill",
                    action: chat.stop)
                        .labelStyle(.iconOnly)
                 .font(.system(size: 26))
                 .foregroundStyle(.red)
                 .buttonStyle(.borderless)
                 .padding(.bottom, 2)
-                .help(loc.t("Detener la generación.", "Stop generation."))
+                .help("Stop generation.")
         } else {
-            Button(loc.t("Enviar", "Send"), systemImage: "arrow.up.circle.fill", action: send)
+            Button("Send", systemImage: "arrow.up.circle.fill", action: send)
                 .labelStyle(.iconOnly)
                 .font(.system(size: 26))
                 .symbolRenderingMode(.palette)
@@ -1275,7 +1238,7 @@ struct NativeChatView: View {
                 .buttonStyle(.borderless)
                 .padding(.bottom, 2)
                 .disabled(!canSend)
-                .help(loc.t("Enviar mensaje (Intro).", "Send message (Return)."))
+                .help("Send message (Return).")
         }
     }
 
@@ -1323,14 +1286,13 @@ struct NativeChatView: View {
             showSystem.toggle()
         } label: {
             ComposerCircleLabel(
-                title: loc.t("Parámetros del chat", "Chat parameters"),
+                title: "Chat parameters",
                 systemImage: "slider.horizontal.3",
                 active: showSystem)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showSystem, arrowEdge: .top) { paramsPopover }
-        .help(loc.t("Parámetros del chat: razonamiento, creatividad, longitud de respuesta y prompt de sistema.",
-                    "Chat parameters: reasoning, creativity, response length and system prompt."))
+        .help("Chat parameters: reasoning, creativity, response length and system prompt.")
     }
 
     /// Folder the server tools run in. Shown here because it is per chat and the
@@ -1339,27 +1301,26 @@ struct NativeChatView: View {
         let own = chat.current?.workingDirectory
         let inherited = chat.current.flatMap { chat.project(id: $0.projectID)?.workingDirectory }
         VStack(alignment: .leading, spacing: 6) {
-            Label(loc.t("Directorio de trabajo", "Working directory"), systemImage: "folder")
+            Label("Working directory", systemImage: "folder")
                 .font(.subheadline.weight(.medium))
-                .infoTip(loc.t("Carpeta en la que se ejecutan las herramientas del servidor en esta conversación. Si no fijas una, hereda la del proyecto.",
-                               "Folder the server tools run in for this conversation. With none set, it inherits the project's."))
+                .infoTip("Folder the server tools run in for this conversation. With none set, it inherits the project's.")
             HStack(spacing: 8) {
                 if directoryIsMissing(own ?? inherited) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 10)).foregroundStyle(.red)
-                        .help(loc.t("La carpeta ya no existe.", "That folder no longer exists."))
+                        .help("That folder no longer exists.")
                 }
-                Text(own ?? inherited ?? loc.t("Sin carpeta", "None"))
+                Text(own ?? inherited ?? "None")
                     .font(.system(size: 11, design: .monospaced))
                     .lineLimit(1).truncationMode(.head)
                     .foregroundStyle(directoryIsMissing(own ?? inherited) ? AnyShapeStyle(.red)
                                      : own == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 Spacer()
                 if own == nil, inherited != nil {
-                    Text(loc.t("del proyecto", "from project"))
+                    Text("from project")
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
-                Button(loc.t("Elegir…", "Choose…")) {
+                Button("Choose…") {
                     guard let c = chat.current else { return }
                     let panel = NSOpenPanel()
                     panel.canChooseDirectories = true
@@ -1369,36 +1330,35 @@ struct NativeChatView: View {
                         chat.setConversationWorkingDirectory(c, path)
                     }
                 }
-                .help(loc.t("Elegir la carpeta de esta conversación.", "Pick this conversation's folder."))
-                Button(loc.t("Quitar", "Clear")) {
+                .help("Pick this conversation's folder.")
+                Button("Clear") {
                     if let c = chat.current { chat.setConversationWorkingDirectory(c, nil) }
                 }
                 .disabled(own == nil)
-                .help(loc.t("Vuelve a heredar la carpeta del proyecto.", "Go back to inheriting the project's folder."))
+                .help("Go back to inheriting the project's folder.")
             }
         }
     }
 
     private var paramsPopover: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(loc.t("Parámetros del chat", "Chat parameters")).font(.headline)
+            Text("Chat parameters").font(.headline)
 
             if routerMode {
                 Picker(selection: $chatSelectedModel) {
                     ForEach(ModelFamilyGroup.grouped(models.models)) { group in
-                        Section(group.isOther ? loc.t("Otros", "Others") : group.family) {
+                        Section(group.isOther ? "Others" : group.family) {
                             ForEach(group.models) { m in
                                 Text(ModelName.forPath(m.url.path).display
-                                     + (ModelTraitsCache.cached(for: m.url.path)?.pickerSuffix(spanish: loc.isSpanish) ?? ""))
+                                     + (ModelTraitsCache.cached(for: m.url.path)?.pickerSuffix ?? ""))
                                     .tag(ServerSettings.routerAlias(for: m.url.path))
                             }
                         }
                     }
                 } label: {
-                    Label(loc.t("Modelo", "Model"), systemImage: "shippingbox")
+                    Label("Model", systemImage: "shippingbox")
                 }
-                .infoTip(loc.t("Modelo para el próximo mensaje. El router lo carga solo (y descarga el anterior si hace falta), sin reiniciar el servidor.",
-                            "Model for the next message. The router loads it on demand (unloading the previous one if needed), no server restart."))
+                .infoTip("Model for the next message. The router loads it on demand (unloading the previous one if needed), no server restart.")
                 .task(id: models.models.map(\.url.path)) {
                     guard chatSelectedModel.isEmpty || !models.models.contains(where: {
                         ServerSettings.routerAlias(for: $0.url.path) == chatSelectedModel
@@ -1418,13 +1378,13 @@ struct NativeChatView: View {
             Divider()
 
             Picker(selection: $reasoningEffort) {
-                Text(loc.t("Desactivado", "Off")).tag("off")
+                Text("Off").tag("off")
                 Text(modelDefaultEffortLabel).tag("default")
                 ForEach(reasoningEffortLevels, id: \.self) { level in
                     Text(reasoningEffortLabel(level)).tag(level)
                 }
             } label: {
-                Label(loc.t("Esfuerzo de razonamiento", "Reasoning effort"), systemImage: "brain")
+                Label("Reasoning effort", systemImage: "brain")
             }
             .disabled(modelModalities?.thinking == false)
             .onChange(of: reasoningEffort) { _, value in thinkingEnabled = value != "off" }
@@ -1432,35 +1392,31 @@ struct NativeChatView: View {
                 let supported = supportedReasoningEffort(reasoningEffort)
                 if supported != reasoningEffort { reasoningEffort = supported }
             }
-            .infoTip(loc.t("Los modelos razonadores piensan antes de responder (esos tokens cuentan dentro del límite de respuesta). La lista muestra los niveles que acepta la plantilla del modelo cargado, y «Predeterminado del modelo» deja que la elija él. Al desactivarlo se envía enable_thinking:false y /no_think; algunos modelos entrenados solo para razonar (p. ej. R1) pueden seguir pensando de todos modos.",
-                        "Reasoning models think before answering (those tokens count toward the response limit). The list shows the levels the loaded model's template accepts, and “Model default” lets the model choose. Turning it off sends enable_thinking:false and /no_think; some reasoning-only models (e.g. R1) may still think regardless."))
+            .infoTip("Reasoning models think before answering (those tokens count toward the response limit). The list shows the levels the loaded model's template accepts, and “Model default” lets the model choose. Turning it off sends enable_thinking:false and /no_think; some reasoning-only models (e.g. R1) may still think regardless.")
 
             Toggle(isOn: $showSystemMessage) {
-                Label(loc.t("Mostrar prompt de sistema", "Show system prompt"),
+                Label("Show system prompt",
                       systemImage: "text.bubble")
             }
 
             HStack(spacing: 8) {
-                Label(loc.t("Creatividad", "Creativity"), systemImage: "dial.medium")
+                Label("Creativity", systemImage: "dial.medium")
                 Slider(value: $temperature, in: 0...1.5)
                 Text(String(format: "%.2f", temperature))
                     .font(.system(.caption, design: .monospaced))
                     .frame(width: 34)
             }
-            .infoTip(loc.t("Temperatura: 0 = más determinista; valores altos = respuestas más variadas.",
-                        "Temperature: 0 = more deterministic; higher values = more varied responses."))
+            .infoTip("Temperature: 0 = more deterministic; higher values = more varied responses.")
 
             Picker(selection: $maxTokens) {
                 ForEach(maxTokenOptions, id: \.self) { Text($0.formatted()).tag($0) }
             } label: {
-                Label(loc.t("Tokens de respuesta", "Response tokens"),
+                Label("Response tokens",
                       systemImage: "text.line.last.and.arrowtriangle.forward")
             }
-            .infoTip(loc.t("Máximo de tokens que el modelo puede generar en este turno, incluyendo razonamiento y respuesta visible. No aumenta el contexto. Recomendado: 2.048–4.096.",
-                        "Maximum tokens the model may generate this turn, including reasoning and visible answer. It does not increase context. Recommended: 2,048–4,096."))
+            .infoTip("Maximum tokens the model may generate this turn, including reasoning and visible answer. It does not increase context. Recommended: 2,048–4,096.")
             if maxTokensIsLarge {
-                Label(loc.t("Este límite reserva más de la mitad del contexto para una sola respuesta.",
-                            "This limit reserves more than half the context for a single response."),
+                Label("This limit reserves more than half the context for a single response.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange)
             }
@@ -1472,7 +1428,7 @@ struct NativeChatView: View {
                 control.openSettings(.chat)
                 openWindow(id: "control")
             } label: {
-                Label(loc.t("Abrir ajustes avanzados del chat…", "Open advanced chat settings…"),
+                Label("Open advanced chat settings…",
                       systemImage: "gearshape.2")
             }
             .glassButton()
@@ -1482,23 +1438,21 @@ struct NativeChatView: View {
                     showSystem = false
                     promptConversation = chat.current
                 } label: {
-                    Label(loc.t("De esta conversación…", "This conversation's…"),
+                    Label("This conversation's…",
                           systemImage: (chat.current?.systemPrompt ?? "").isEmpty ? "text.bubble" : "text.bubble.fill")
                 }
                 .buttonStyle(.link).font(.caption)
-                .help(loc.t("Prompt propio de esta conversación; sustituye al del proyecto y al global.",
-                            "This conversation's own prompt; overrides the project and global ones."))
+                .help("This conversation's own prompt; overrides the project and global ones.")
                 if let p = chat.project(id: chat.current?.projectID) {
                     Button {
                         showSystem = false
                         promptProject = p
                     } label: {
-                        Label(loc.t("Del proyecto…", "Project's…"),
+                        Label("Project's…",
                               systemImage: p.systemPrompt.isEmpty ? "folder" : "folder.fill")
                     }
                     .buttonStyle(.link).font(.caption)
-                    .help(loc.t("Prompt compartido por las conversaciones del proyecto \"%@\".",
-                                "Prompt shared by the conversations in project \"%@\".", p.name))
+                    .help("Prompt shared by the conversations in project \"\(p.name)\".")
                 }
             }
             Text(activePromptCaption)
@@ -1511,15 +1465,15 @@ struct NativeChatView: View {
     /// Which system prompt actually applies to the open conversation.
     private var activePromptCaption: String {
         if !(chat.current?.systemPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return loc.t("Activo: el prompt de esta conversación.", "Active: this conversation's prompt.")
+            return "Active: this conversation's prompt."
         }
         if let p = chat.project(id: chat.current?.projectID),
            !p.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return loc.t("Activo: el prompt del proyecto \"%@\".", "Active: project \"%@\"'s prompt.", "\(p.name)")
+            return "Active: project \"\(p.name)\"'s prompt."
         }
         return systemPrompt.isEmpty
-            ? loc.t("Sin prompt de sistema.", "No system prompt.")
-            : loc.t("Activo: el prompt global.", "Active: the global prompt.")
+            ? "No system prompt."
+            : "Active: the global prompt."
     }
 
     private var attachButton: some View {
@@ -1527,20 +1481,19 @@ struct NativeChatView: View {
             showAttachments.toggle()
         } label: {
             ComposerCircleLabel(
-                title: loc.t("Adjuntar", "Attach"),
+                title: "Attach",
                 systemImage: "paperclip",
                 active: showAttachments || !attachments.isEmpty || !images.isEmpty)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showAttachments, arrowEdge: .top) { attachmentsPopover }
-        .help(loc.t("Adjuntar archivos: texto, código y PDF (se extrae su texto; los PDF escaneados por OCR); de otros binarios se extraen las cadenas legibles. Imágenes solo si el modelo tiene visión (su mmproj). También puedes arrastrarlos al área de escritura.",
-                    "Attach files: text, code and PDF (text is extracted; scanned PDFs via OCR); other binaries contribute their readable strings. Images only if the model has vision (its mmproj). You can also drag them onto the input area."))
+        .help("Attach files: text, code and PDF (text is extracted; scanned PDFs via OCR); other binaries contribute their readable strings. Images only if the model has vision (its mmproj). You can also drag them onto the input area.")
     }
 
     private var attachmentsPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(loc.t("Adjuntar", "Attach")).font(.headline)
-            Button(loc.t("Archivos del Mac…", "Files from Mac…"), systemImage: "doc.badge.plus") {
+            Text("Attach").font(.headline)
+            Button("Files from Mac…", systemImage: "doc.badge.plus") {
                 showAttachments = false
                 pickAttachments()
             }
@@ -1548,7 +1501,7 @@ struct NativeChatView: View {
             .padding(.vertical, 6)
             if MCPServerStore.load().contains(where: \.enabled) {
                 Divider()
-                Button(loc.t("Recursos MCP…", "MCP resources…"),
+                Button("MCP resources…",
                        systemImage: "point.3.connected.trianglepath.dotted") {
                     showAttachments = false
                     showMCPBrowser = true
@@ -1559,7 +1512,7 @@ struct NativeChatView: View {
             Divider()
             // Prompt Space: template library that renders
             // into this chat's system prompt.
-            Button(loc.t("Espacio de prompts…", "Prompt Space…"),
+            Button("Prompt Space…",
                    systemImage: "text.badge.star") {
                 showAttachments = false
                 showPromptSpace = true
@@ -1589,7 +1542,6 @@ struct NativeChatView: View {
                 loadPolicyRaw: $whisperLoadPolicyRaw,
                 whisperModelID: $whisperModelID,
                 dismiss: { showVoiceOptions = false })
-                .environmentObject(loc)
                 .environmentObject(models)
         }
         .contextMenu { voiceContextMenu }
@@ -1598,28 +1550,28 @@ struct NativeChatView: View {
 
     @ViewBuilder
     private var voiceContextMenu: some View {
-        Picker(loc.t("Método del micrófono", "Microphone method"), selection: $speechInputMethodRaw) {
-            Text(loc.t("Dictado de Apple", "Apple Dictation")).tag(SpeechInputMethod.apple.rawValue)
+        Picker("Microphone method", selection: $speechInputMethodRaw) {
+            Text("Apple Dictation").tag(SpeechInputMethod.apple.rawValue)
             Text("Whisper.cpp · GPU").tag(SpeechInputMethod.whisper.rawValue)
         }
 
         if speechInputMethodRaw == SpeechInputMethod.whisper.rawValue {
             let selected = WhisperModel.model(id: whisperModelID)
-            Picker(loc.t("Carga de Whisper", "Whisper loading"), selection: $whisperLoadPolicyRaw) {
-                Text(loc.t("Bajo demanda", "On demand")).tag(WhisperLoadPolicy.onDemand.rawValue)
-                Text(loc.t("Siempre cargado", "Always loaded")).tag(WhisperLoadPolicy.alwaysLoaded.rawValue)
+            Picker("Whisper loading", selection: $whisperLoadPolicyRaw) {
+                Text("On demand").tag(WhisperLoadPolicy.onDemand.rawValue)
+                Text("Always loaded").tag(WhisperLoadPolicy.alwaysLoaded.rawValue)
             }
-            Menu(loc.t("Modelo Whisper", "Whisper model"), systemImage: "waveform.badge.magnifyingglass") {
-                Picker(loc.t("Modelo Whisper", "Whisper model"), selection: $whisperModelID) {
+            Menu("Whisper model", systemImage: "waveform.badge.magnifyingglass") {
+                Picker("Whisper model", selection: $whisperModelID) {
                     ForEach(WhisperModel.catalog) { model in
                         Text("\(model.name) · \(model.sizeMB) MB").tag(model.id)
                     }
                 }
             }
             if dictation.isModelKeptLoaded {
-                Label(loc.t("Modelo listo en la GPU", "Model ready on the GPU"),
+                Label("Model ready on the GPU",
                       systemImage: "memorychip.fill")
-                Button(loc.t("Detener y liberar Whisper", "Stop and unload Whisper"),
+                Button("Stop and unload Whisper",
                        systemImage: "stop.circle") {
                     dictation.shutdown()
                 }
@@ -1627,19 +1579,19 @@ struct NativeChatView: View {
             if !models.whisperModelInstalled(selected) {
                 if let download = models.whisperDownload(selected) {
                     if download.error != nil {
-                        Button(loc.t("Reintentar descarga", "Retry download"),
+                        Button("Retry download",
                                systemImage: "arrow.clockwise") {
                             models.retryWhisperDownload(download)
                         }
                     } else if download.phase == .paused {
-                        Button(loc.t("Reanudar descarga", "Resume download"),
+                        Button("Resume download",
                                systemImage: "arrow.down.circle", action: download.resume)
                     } else {
-                        Label(loc.t("Descargando %@…", "Downloading %@…", "\(selected.name)"),
+                        Label("Downloading \(selected.name)…",
                               systemImage: "arrow.down.circle")
                     }
                 } else {
-                    Button(loc.t("Descargar %@", "Download %@", "\(selected.name)"),
+                    Button("Download \(selected.name)",
                            systemImage: "arrow.down.circle") {
                         models.downloadWhisperModel(selected)
                     }
@@ -1648,43 +1600,38 @@ struct NativeChatView: View {
         }
 
         Divider()
-        Button(loc.t("Mostrar opciones de voz…", "Show voice options…"),
+        Button("Show voice options…",
                systemImage: "slider.horizontal.3") {
             showVoiceOptions = true
         }
         if audioAvailable {
-            Button(loc.t("Grabar para el modelo", "Record for the model"),
+            Button("Record for the model",
                    systemImage: "waveform", action: startRecording)
         }
     }
 
     private var voiceButtonTitle: String {
-        if dictation.isTranscribing { return loc.t("Cancelar transcripción", "Cancel transcription") }
-        if dictation.isDictating { return loc.t("Transcribir", "Transcribe") }
-        if appleDictation.isDictating { return loc.t("Detener dictado", "Stop dictation") }
-        if audioRecorder.isRecording { return loc.t("Detener grabación", "Stop recording") }
-        return loc.t("Voz", "Voice")
+        if dictation.isTranscribing { return "Cancel transcription" }
+        if dictation.isDictating { return "Transcribe" }
+        if appleDictation.isDictating { return "Stop dictation" }
+        if audioRecorder.isRecording { return "Stop recording" }
+        return "Voice"
     }
 
     private var voiceButtonHelp: String {
         if dictation.isTranscribing {
-            return loc.t("Whisper.cpp está transcribiendo en la GPU; clic para cancelar.",
-                         "Whisper.cpp is transcribing on the GPU; click to cancel.")
+            return "Whisper.cpp is transcribing on the GPU; click to cancel."
         }
         if dictation.isDictating {
-            return loc.t("Escuchando con Whisper… clic para transcribir.",
-                         "Listening with Whisper… click to transcribe.")
+            return "Listening with Whisper… click to transcribe."
         }
         if appleDictation.isDictating {
-            return loc.t("Dictado de Apple activo; clic para detener.",
-                         "Apple Dictation is active; click to stop.")
+            return "Apple Dictation is active; click to stop."
         }
         if speechInputMethodRaw.isEmpty {
-            return loc.t("Configura la entrada de voz. Después: clic para dictar, clic derecho para cambiar.",
-                         "Set up voice input. Then: click to dictate, right-click to change it.")
+            return "Set up voice input. Then: click to dictate, right-click to change it."
         }
-        return loc.t("Clic para dictar; clic derecho para método, modelo y carga.",
-                     "Click to dictate; right-click for method, model, and loading.")
+        return "Click to dictate; right-click for method, model, and loading."
     }
 
     private func primaryVoiceAction() {
@@ -1780,15 +1727,14 @@ struct NativeChatView: View {
             showTools.toggle()
         } label: {
             ComposerCircleLabel(
-                title: loc.t("Herramientas", "Tools"),
+                title: "Tools",
                 systemImage: "wrench.and.screwdriver",
                 active: showTools)
         }
         .buttonStyle(.plain)
         .disabled(chat.generating)
         .popover(isPresented: $showTools, arrowEdge: .top) { toolsPopover }
-        .help(loc.t("Herramientas disponibles para esta conversación",
-                    "Tools available to this conversation"))
+        .help("Tools available to this conversation")
     }
 
     private var toolsPopover: some View {
@@ -1797,11 +1743,11 @@ struct NativeChatView: View {
         let needsCwdTools = availableTools.contains { $0.usesCwd }
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(loc.t("Herramientas del chat", "Chat tools"),
+                Label("Chat tools",
                       systemImage: "wrench.and.screwdriver")
                     .font(.headline)
                 Spacer()
-                Button(loc.t("Activar todas", "Enable all"), systemImage: "checkmark.circle") {
+                Button("Enable all", systemImage: "checkmark.circle") {
                     chat.enableAllTools()
                 }
                 .buttonStyle(.borderless)
@@ -1809,12 +1755,11 @@ struct NativeChatView: View {
             Divider()
             if !hasFolder && needsCwdTools {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(loc.t("Las herramientas de archivos y shell requieren una carpeta de trabajo.",
-                                "File & shell tools require a working folder."),
+                    Label("File & shell tools require a working folder.",
                           systemImage: "folder.badge.questionmark")
                         .font(.caption)
                         .foregroundStyle(.orange)
-                    Button(loc.t("Elegir carpeta…", "Pick folder…")) {
+                    Button("Pick folder…") {
                         pickConversationFolder()
                     }
                     .buttonStyle(.bordered)
@@ -1841,7 +1786,7 @@ struct NativeChatView: View {
                         }
                         Spacer()
                         if missingFolder {
-                            Text(loc.t("Requiere carpeta", "Needs folder"))
+                            Text("Needs folder")
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.orange)
                         }
@@ -1928,21 +1873,21 @@ struct NativeChatView: View {
         HStack(spacing: 6) {
             if loadingModalities {
                 ProgressView().controlSize(.small)
-                Text(loc.t("Detectando capacidades…", "Detecting capabilities…"))
+                Text("Detecting capabilities…")
                     .font(.caption).foregroundStyle(.secondary)
             } else if let modelModalities {
-                modalityBadge(loc.t("Texto", "Text"), icon: "text.alignleft", enabled: true)
-                modalityBadge(loc.t("Visión", "Vision"), icon: "eye", enabled: modelModalities.vision)
+                modalityBadge("Text", icon: "text.alignleft", enabled: true)
+                modalityBadge("Vision", icon: "eye", enabled: modelModalities.vision)
                 if capabilitiesAreComplete {
-                    modalityBadge(loc.t("Audio", "Audio"), icon: "waveform", enabled: modelModalities.audio)
-                    modalityBadge(loc.t("Video", "Video"), icon: "film", enabled: modelModalities.video)
+                    modalityBadge("Audio", icon: "waveform", enabled: modelModalities.audio)
+                    modalityBadge("Video", icon: "film", enabled: modelModalities.video)
                 } else {
-                    Label(loc.t("Se completan al cargar", "Complete after loading"),
+                    Label("Complete after loading",
                           systemImage: "clock.arrow.circlepath")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Label(loc.t("Capacidades no disponibles", "Capabilities unavailable"),
+                Label("Capabilities unavailable",
                       systemImage: "questionmark.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -1958,8 +1903,8 @@ struct NativeChatView: View {
             .background((enabled ? Color.accentColor : Color.secondary).opacity(enabled ? 0.14 : 0.07),
                         in: Capsule())
             .help(enabled
-                  ? loc.t("Compatible", "Supported")
-                  : loc.t("No compatible con el modelo seleccionado", "Not supported by the selected model"))
+                  ? "Supported"
+                  : "Not supported by the selected model")
     }
 
     static func nsImage(fromDataURI uri: String) -> NSImage? {
@@ -1983,7 +1928,7 @@ struct NativeChatView: View {
                                 .foregroundStyle(.white, .black.opacity(0.55))
                         }
                         .buttonStyle(.plain).padding(2)
-                        .iconHelp(loc.t("Quitar esta imagen", "Remove this image"))
+                        .iconHelp("Remove this image")
                     }
                 }
             }
@@ -2004,7 +1949,7 @@ struct NativeChatView: View {
                                 .font(.system(size: 9, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         } else {
-                            Button(loc.t("Vista previa", "Preview"), systemImage: "play.circle") {
+                            Button("Preview", systemImage: "play.circle") {
                                 previewAttachment = a
                             }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
@@ -2015,27 +1960,23 @@ struct NativeChatView: View {
                             Image(systemName: "xmark.circle.fill").font(.system(size: 10))
                         }
                         .buttonStyle(.borderless)
-                        .iconHelp(loc.t("Quitar este archivo.", "Remove this file."))
+                        .iconHelp("Remove this file.")
                     }
                     .font(.caption)
                     .padding(.horizontal, 9).padding(.vertical, 5)
                     .background(.quaternary.opacity(0.5), in: Capsule())
-                    .help(loc.t("Se enviará al modelo junto con tu mensaje (~%@ tokens).",
-                                "Sent to the model along with your message (~%@ tokens).",
-                                String(a.estimatedTokens)))
+                    .help("Sent to the model along with your message (~\(String(a.estimatedTokens)) tokens).")
                 }
                 if attachmentsExceedContext {
-                    Label(loc.t("Adjuntos ~%@k tokens > contexto %@k: sube el contexto en Ajustes o quita archivos", "Attachments ~%@k tokens > context %@k: raise the context in Settings or remove files", "\(attachmentTokens / 1000)", "\(contextLimit / 1000)"),
+                    Label("Attachments ~\(attachmentTokens / 1000)k tokens > context \(contextLimit / 1000)k: raise the context in Settings or remove files",
                           systemImage: "exclamationmark.octagon.fill")
                         .font(.caption2).foregroundStyle(.red)
-                        .help(loc.t("Lo adjunto no cabe en el contexto configurado, así que el envío fallará con 'contexto lleno'. Sube el contexto en Ajustes, quita archivos o inicia un chat nuevo.",
-                                    "The attachments don't fit the configured context, so sending will fail with 'context full'. Raise the context in Settings, remove files or start a new chat."))
+                        .help("The attachments don't fit the configured context, so sending will fail with 'context full'. Raise the context in Settings, remove files or start a new chat.")
                 } else if attachmentsTooLarge {
-                    Label(loc.t("Adjuntos ~%@k tokens: pueden llenar el contexto (%@k)", "Attachments ~%@k tokens: may fill the context (%@k)", "\(attachmentTokens / 1000)", "\(contextLimit / 1000)"),
+                    Label("Attachments ~\(attachmentTokens / 1000)k tokens: may fill the context (\(contextLimit / 1000)k)",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2).foregroundStyle(.orange)
-                        .help(loc.t("El total estimado supera la mitad del contexto configurado en Ajustes; con el historial podría llenarlo.",
-                                    "The estimated total exceeds half the context configured in Settings; with the history it could fill it."))
+                        .help("The estimated total exceeds half the context configured in Settings; with the history it could fill it.")
                 }
             }
         }
@@ -2058,7 +1999,7 @@ struct NativeChatView: View {
 
     private func absorbLargeDraft(_ value: String) {
         guard pasteLongTextLength > 0, value.count > pasteLongTextLength else { return }
-        let base = loc.t("Texto pegado", "Pasted text")
+        let base = "Pasted text"
         let existing = attachments.filter { $0.name.hasPrefix(base) }.count
         let name = existing == 0 ? base + ".txt" : "\(base) \(existing + 1).txt"
         attachments.append(ChatAttachment(name: name, content: value))
@@ -2084,12 +2025,11 @@ struct NativeChatView: View {
         }
         guard let img = NSImage(pasteboard: pb), let data = img.tiffRepresentation else { return }
         guard visionAvailable else {
-            attachError = loc.t("Imagen pegada: el modelo actual no admite imágenes (carga un modelo con visión y su mmproj)",
-                                "Pasted image: the current model can't read images (load a vision model with its mmproj)")
+            attachError = "Pasted image: the current model can't read images (load a vision model with its mmproj)"
             return
         }
         guard let uri = Self.imageDataURI(from: data, maxMegapixels: maxImageMegapixels) else {
-            attachError = loc.t("No se pudo procesar la imagen pegada", "Couldn't process the pasted image")
+            attachError = "Couldn't process the pasted image"
             return
         }
         attachError = nil
@@ -2135,20 +2075,19 @@ struct NativeChatView: View {
                 // Microphone dictation cannot advance the file queue.
                 if (dictation.isDictating || dictation.isTranscribing || appleDictation.isDictating),
                    transcriptionPending == 0 {
-                    errors.append(loc.t("%@: termina primero el dictado del micrófono", "%@: finish microphone dictation first", "\(name)"))
+                    errors.append("\(name): finish microphone dictation first")
                     continue
                 }
                 let model = WhisperModel.model(id: whisperModelID)
                 guard models.whisperModelInstalled(model) else {
                     models.downloadWhisperModel(model)
-                    errors.append(loc.t("%@: descarga primero %@ para transcribirlo", "%@: download %@ first to transcribe it", "\(name)", "\(model.name)"))
+                    errors.append("\(name): download \(model.name) first to transcribe it")
                     continue
                 }
                 let pendingID = UUID()
                 attachments.append(ChatAttachment(
                     id: pendingID, name: name,
-                    content: loc.t("(transcribiendo localmente con Whisper.cpp…)",
-                                   "(transcribing locally with Whisper.cpp…)")))
+                    content: "(transcribing locally with Whisper.cpp…)"))
                 transcriptionQueue.append(PendingSpeechTranscription(
                     id: UUID(), fileURL: url, modelURL: model.url(in: models.whisperDirectory),
                     attachmentID: pendingID, name: name))
@@ -2160,19 +2099,19 @@ struct NativeChatView: View {
             // Census W8 ChatNative:4392 — surfaced via the per-file errors list;
             // already compliant, kept (naming comment only).
             guard let data = try? Data(contentsOf: url) else {
-                errors.append(loc.t("%@: no se pudo leer", "%@: couldn't read it", "\(name)")); continue
+                errors.append("\(name): couldn't read it"); continue
             }
             guard data.count <= Self.maxAttachBytes else {
-                errors.append(loc.t("%@: demasiado grande (máx 40 MB)", "%@: too large (max 40 MB)", "\(name)")); continue
+                errors.append("\(name): too large (max 40 MB)"); continue
             }
 
             // Images → vision (only if the loaded model has a multimodal projector).
             if ["png", "jpg", "jpeg", "heic", "heif", "gif", "bmp", "tiff", "tif", "webp"].contains(ext) {
                 guard visionAvailable else {
-                    errors.append(loc.t("%@: el modelo actual no admite imágenes (carga un modelo con visión y su mmproj)", "%@: the current model can't read images (load a vision model with its mmproj)", "\(name)")); continue
+                    errors.append("\(name): the current model can't read images (load a vision model with its mmproj)"); continue
                 }
                 guard let uri = Self.imageDataURI(from: data, maxMegapixels: maxImageMegapixels) else {
-                    errors.append(loc.t("%@: no se pudo procesar la imagen", "%@: couldn't process the image", "\(name)")); continue
+                    errors.append("\(name): couldn't process the image"); continue
                 }
                 images.append(uri); continue
             }
@@ -2180,7 +2119,7 @@ struct NativeChatView: View {
             var text: String
             if ext == "pdf" || data.prefix(5) == Data("%PDF-".utf8) {
                 guard let pdf = PDFDocument(data: data) else {
-                    errors.append(loc.t("%@: no se pudo abrir el PDF", "%@: couldn't open the PDF", "\(name)")); continue
+                    errors.append("\(name): couldn't open the PDF"); continue
                 }
                 if pdfAsImages && visionAvailable {
                     ocrPending += 1
@@ -2191,7 +2130,7 @@ struct NativeChatView: View {
                         ocrPending -= 1
                         if pages.isEmpty {
                             attachError = (attachError.map { $0 + "\n" } ?? "")
-                                + loc.t("%@: no se pudieron renderizar sus páginas", "%@: its pages couldn't be rendered", "\(name)")
+                                + "\(name): its pages couldn't be rendered"
                         }
                     }
                     continue
@@ -2203,7 +2142,7 @@ struct NativeChatView: View {
                     // (Vision framework), asynchronously so the UI doesn't block.
                     let pendingID = UUID()
                     attachments.append(ChatAttachment(id: pendingID, name: name,
-                        content: loc.t("(extrayendo texto por OCR…)", "(extracting text via OCR…)")))
+                        content: "(extracting text via OCR…)"))
                     ocrPending += 1
                     Task { @MainActor in
                         let ocr = await Self.ocrPDF(data: data, maxPages: 20, maxChars: Self.maxAttachChars)
@@ -2214,13 +2153,13 @@ struct NativeChatView: View {
                             // distinct from "ran and found no text".
                             attachments.remove(at: idx)
                             attachError = (attachError.map { $0 + "\n" } ?? "")
-                                + loc.t("%@: falló el OCR", "%@: OCR failed", "\(name)")
+                                + "\(name): OCR failed"
                         } else if ocr.text.isEmpty {
                             attachments.remove(at: idx)
                             attachError = (attachError.map { $0 + "\n" } ?? "")
-                                + loc.t("%@: el OCR no encontró texto", "%@: OCR found no text", "\(name)")
+                                + "\(name): OCR found no text"
                         } else {
-                            attachments[idx].content = loc.t("[Texto extraído por OCR — %@]\n\n", "[Text extracted via OCR — %@]\n\n", "\(name)") + ocr.text
+                            attachments[idx].content = "[Text extracted via OCR — \(name)]\n\n" + ocr.text
                         }
                     }
                     continue
@@ -2232,14 +2171,14 @@ struct NativeChatView: View {
                 // printable strings (symbols, embedded text) instead.
                 let s = Self.printableStrings(from: data, limit: Self.maxAttachChars)
                 guard !s.isEmpty else {
-                    errors.append(loc.t("%@: binario sin texto legible", "%@: binary with no readable text", "\(name)")); continue
+                    errors.append("\(name): binary with no readable text"); continue
                 }
-                text = loc.t("[Cadenas extraídas de un binario — %@]\n\n", "[Strings extracted from a binary — %@]\n\n", "\(name)") + s
+                text = "[Strings extracted from a binary — \(name)]\n\n" + s
             }
 
             if text.count > Self.maxAttachChars {
                 text = String(text.prefix(Self.maxAttachChars))
-                    + loc.t("\n\n[…contenido truncado…]", "\n\n[…content truncated…]")
+                    + "\n\n[…content truncated…]"
             }
             guard !attachments.contains(where: { $0.name == name && $0.content == text }) else { continue }
             attachments.append(ChatAttachment(name: name, content: text))
@@ -2267,9 +2206,9 @@ struct NativeChatView: View {
         if let idx = attachments.firstIndex(where: { $0.id == pending.attachmentID }) {
             let clipped = transcript.count > Self.maxAttachChars
                 ? String(transcript.prefix(Self.maxAttachChars))
-                    + loc.t("\n\n[…transcripción truncada…]", "\n\n[…transcript truncated…]")
+                    + "\n\n[…transcript truncated…]"
                 : transcript
-            attachments[idx].content = loc.t("[Transcripción local — %@]\n\n", "[Local transcript — %@]\n\n", "\(pending.name)") + clipped
+            attachments[idx].content = "[Local transcript — \(pending.name)]\n\n" + clipped
         }
         startNextFileTranscription()
     }
@@ -2277,8 +2216,8 @@ struct NativeChatView: View {
     private func failFileTranscription(_ pending: PendingSpeechTranscription) {
         transcriptionQueue.removeAll { $0.id == pending.id }
         transcriptionPending = max(0, transcriptionPending - 1)
-        attachments = FailedTranscriptionDisposition.settle(attachments, attachmentID: pending.attachmentID, loc: loc)
-        attachError = FailedTranscriptionDisposition.errorLine(naming: pending.name, after: attachError, loc: loc)
+        attachments = FailedTranscriptionDisposition.settle(attachments, attachmentID: pending.attachmentID)
+        attachError = FailedTranscriptionDisposition.errorLine(naming: pending.name, after: attachError)
         startNextFileTranscription()
     }
 
@@ -2370,7 +2309,7 @@ struct NativeChatView: View {
                 attemptedPages += 1
                 let req = VNRecognizeTextRequest()
                 req.recognitionLevel = .accurate
-                req.recognitionLanguages = ["es-ES", "en-US"]
+                req.recognitionLanguages = ["en-US"]
                 req.usesLanguageCorrection = true
                 let handler = VNImageRequestHandler(cgImage: cg, options: [:])
                 do {
@@ -2414,18 +2353,17 @@ struct NativeChatView: View {
                 if chat.compacting {
                     HStack(spacing: 5) {
                         ProgressView().controlSize(.mini)
-                        Text(loc.t("Compactando…", "Compacting…"))
+                        Text("Compacting…")
                             .foregroundStyle(.secondary)
                     }
-                    .help(loc.t("Resumiendo los mensajes antiguos con el modelo para liberar contexto.",
-                                "Summarizing older messages with the model to free context."))
+                    .help("Summarizing older messages with the model to free context.")
                 }
 
                 if server.state == .running && contextLimit > 0 {
                     let used = chat.contextUsed ?? 0
                     let fraction = Double(used) / Double(contextLimit)
                     HStack(spacing: 5) {
-                        Label(loc.t("Contexto", "Context"), systemImage: "memorychip")
+                        Label("Context", systemImage: "memorychip")
                             .foregroundStyle(.secondary)
                         ProgressView(value: min(fraction, 1))
                             .frame(width: 76)
@@ -2434,34 +2372,31 @@ struct NativeChatView: View {
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(fraction > 0.8 ? .orange : .secondary)
                     }
-                    .help(loc.t("Tokens usados por el historial y la última respuesta. Al superar 70%, la app intenta resumir los turnos antiguos.",
-                                "Tokens used by history and the latest response. Past 70%, the app attempts to summarize older turns."))
+                    .help("Tokens used by history and the latest response. Past 70%, the app attempts to summarize older turns.")
                 }
 
                 if server.state == .running,
                    let rollup = ChatStore.usageRollup(messages: chat.current?.messages ?? []) {
                     HStack(spacing: 5) {
-                        Label(loc.t("Uso", "Usage"), systemImage: "chart.bar.doc.horizontal")
+                        Label("Usage", systemImage: "chart.bar.doc.horizontal")
                             .foregroundStyle(.secondary)
-                        Text("\(rollup.turns) \(loc.t("turnos", "turns")) · \(rollup.generatedTokens) \(loc.t("tokens generados", "tokens generated"))")
+                        Text("\(rollup.turns) \("turns") · \(rollup.generatedTokens) \("tokens generated")")
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
-                    .help(loc.t("Total de la conversación: tokens generados sumados y picos de ocupación de la ventana. Los tokens del prompt se releen cada turno, así que el pico — no la suma — representa el coste real.",
-                                "Conversation totals: generated tokens summed and window-occupancy peaks. Prompt tokens are re-read every turn, so the peak — not the sum — is the real cost."))
+                    .help("Conversation totals: generated tokens summed and window-occupancy peaks. Prompt tokens are re-read every turn, so the peak — not the sum — is the real cost.")
                 }
 
                 if server.state == .running && contextMaySlowGeneration && chat.canCompactCurrent {
                     Button {
                         chat.compactCurrent(port: port)
                     } label: {
-                        Label(loc.t("Recuperar velocidad", "Recover speed"),
+                        Label("Recover speed",
                               systemImage: "archivebox")
                             .foregroundStyle(.orange)
                     }
                     .buttonStyle(.borderless)
-                    .help(loc.t("Resume el historial completado para que el próximo turno procese menos contexto. El chat completo sigue visible y guardado.",
-                                "Summarizes completed history so the next turn processes less context. The full chat remains visible and saved."))
+                    .help("Summarizes completed history so the next turn processes less context. The full chat remains visible and saved.")
                 }
 
                 Spacer(minLength: 0)
@@ -2499,18 +2434,17 @@ struct NativeChatView: View {
 enum ConversationSortOrder: String, CaseIterable {
     case lastUsed, created, title
 
-    func label(_ loc: Localizer) -> String {
+    var label: String {
         switch self {
-        case .lastUsed: return loc.t("Uso reciente", "Recently used")
-        case .created: return loc.t("Fecha de creación", "Date created")
-        case .title: return loc.t("Título (A-Z)", "Title (A-Z)")
+        case .lastUsed: return "Recently used"
+        case .created: return "Date created"
+        case .title: return "Title (A-Z)"
         }
     }
 }
 
 struct ConversationListView: View {
     @EnvironmentObject var chat: ChatStore
-    @EnvironmentObject var loc: Localizer
     @AppStorage(SettingsKeys.appAccent) private var accentRaw = AppTheme.defaultKey
     @State private var searchText = ""
     @State private var debouncedSearchText = ""
@@ -2567,12 +2501,11 @@ struct ConversationListView: View {
         }
     }
 
-    /// Relative timestamp in the app's language, not the system locale — the
-    /// default `.formatted(.relative…)` ignores the in-app language toggle.
+    /// Relative timestamp in English, regardless of system locale.
     private func relativeDate(_ date: Date) -> String {
         date.formatted(Date.RelativeFormatStyle(
             presentation: .named,
-            locale: Locale(identifier: loc.isSpanish ? "es" : "en")))
+            locale: Locale(identifier: "en")))
     }
 
     var body: some View {
@@ -2581,7 +2514,7 @@ struct ConversationListView: View {
                 chat.newConversation(in: chat.current?.projectID)
             } label: {
                 HStack(spacing: 8) {
-                    Label(loc.t("Nueva conversación", "New chat"), systemImage: "plus")
+                    Label("New chat", systemImage: "plus")
                     Spacer(minLength: 8)
                     Text("⌘ N")
                         .font(.caption.weight(.semibold))
@@ -2595,11 +2528,10 @@ struct ConversationListView: View {
             .padding(.horizontal, 12)
             .padding(.top, 12)
             .padding(.bottom, 10)
-            .help(loc.t("Empieza una conversación nueva en el proyecto actual (⌘N).",
-                        "Start a new conversation in the current project (⌘N)."))
+            .help("Start a new conversation in the current project (⌘N).")
 
             HStack(spacing: 8) {
-                GlassSearchField(placeholder: loc.t("Buscar conversaciones…", "Search conversations…"), text: $searchText)
+                GlassSearchField(placeholder: "Search conversations…", text: $searchText)
 
                 Menu {
                     ForEach(ConversationSortOrder.allCases, id: \.self) { order in
@@ -2607,21 +2539,21 @@ struct ConversationListView: View {
                             sortOrderRaw = order.rawValue
                         } label: {
                             if order == sortOrder {
-                                Label(order.label(loc), systemImage: "checkmark")
+                                Label(order.label, systemImage: "checkmark")
                             } else {
-                                Text(order.label(loc))
+                                Text(order.label)
                             }
                         }
                     }
                     Divider()
-                    Button(loc.t("Importar archivo…", "Import archive…"),
+                    Button("Import archive…",
                            systemImage: "square.and.arrow.down") { importArchive() }
-                    Button(loc.t("Exportar todo…", "Export all…"),
+                    Button("Export all…",
                            systemImage: "square.and.arrow.up") { exportArchive() }
-                    Button(loc.t("Exportar JSONL para llama.cpp…", "Export JSONL for llama.cpp…"),
+                    Button("Export JSONL for llama.cpp…",
                            systemImage: "doc.text") { exportJSONL() }
                     Divider()
-                    Button(loc.t("Borrar todas las conversaciones…", "Delete all conversations…"),
+                    Button("Delete all conversations…",
                            systemImage: "trash", role: .destructive) { confirmDeleteAll = true }
                 } label: {
                     Image(systemName: "slider.horizontal.3")
@@ -2633,9 +2565,8 @@ struct ConversationListView: View {
                 .frame(width: 28, height: 28)
                 .glassSurface(in: Circle(), interactive: true)
                 .overlay(Circle().strokeBorder(.primary.opacity(0.07)))
-                .accessibilityLabel(loc.t("Acciones de conversaciones", "Conversation actions"))
-                .help(loc.t("Ordenar, importar, exportar y borrar conversaciones",
-                            "Sort, import, export and delete conversations"))
+                .accessibilityLabel("Conversation actions")
+                .help("Sort, import, export and delete conversations")
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -2648,7 +2579,7 @@ struct ConversationListView: View {
                         Section {
                             ForEach(pinnedChats) { chatRow($0, showsProject: true) }
                         } header: {
-                            sidebarHeader(loc.t("Fijados", "Pinned"))
+                            sidebarHeader("Pinned")
                         }
                     }
                     if !chat.projects.isEmpty {
@@ -2657,7 +2588,7 @@ struct ConversationListView: View {
                                 DisclosureGroup(isExpanded: expandBinding(p)) {
                                     let rows = projectChats(p)
                                     if rows.isEmpty {
-                                        Text(loc.t("Sin conversaciones", "No conversations"))
+                                        Text("No conversations")
                                             .font(.caption).foregroundStyle(.tertiary)
                                     } else {
                                         ForEach(rows) { chatRow($0, showsProject: false) }
@@ -2667,7 +2598,7 @@ struct ConversationListView: View {
                                 }
                             }
                         } header: {
-                            sidebarHeader(loc.t("Proyectos", "Projects"), actionIcon: "plus") {
+                            sidebarHeader("Projects", actionIcon: "plus") {
                                 newProjectName = ""
                                 creatingProject = true
                             }
@@ -2676,7 +2607,7 @@ struct ConversationListView: View {
                         Section {
                             EmptyView()
                         } header: {
-                            sidebarHeader(loc.t("Proyectos", "Projects"), actionIcon: "plus") {
+                            sidebarHeader("Projects", actionIcon: "plus") {
                                 newProjectName = ""
                                 creatingProject = true
                             }
@@ -2711,67 +2642,62 @@ struct ConversationListView: View {
             guard !Task.isCancelled else { return }
             debouncedSearchText = value
         }
-        .alert(loc.t("Renombrar conversación", "Rename conversation"),
+        .alert("Rename conversation",
                isPresented: Binding(get: { renaming != nil },
                                     set: { if !$0 { renaming = nil } })) {
-            TextField(loc.t("Título", "Title"), text: $renameText)
-            Button(loc.t("Guardar", "Save")) {
+            TextField("Title", text: $renameText)
+            Button("Save") {
                 if let c = renaming { chat.rename(c, to: renameText) }
                 renaming = nil
             }
-            Button(loc.t("Cancelar", "Cancel"), role: .cancel) { renaming = nil }
+            Button("Cancel", role: .cancel) { renaming = nil }
         }
-        .alert(loc.t("Nuevo proyecto", "New project"), isPresented: $creatingProject) {
-            TextField(loc.t("Nombre", "Name"), text: $newProjectName)
-            Button(loc.t("Crear", "Create")) {
+        .alert("New project", isPresented: $creatingProject) {
+            TextField("Name", text: $newProjectName)
+            Button("Create") {
                 let name = newProjectName.trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { return }
                 let p = chat.newProject(name: name)
                 chat.newConversation(in: p.id)
             }
-            Button(loc.t("Cancelar", "Cancel"), role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(loc.t("Una carpeta para tus conversaciones. Si le defines un prompt de sistema al proyecto, todas las conversaciones dentro lo heredan.",
-                       "A folder for your conversations. If you set a system prompt on the project, every conversation inside inherits it."))
+            Text("A folder for your conversations. If you set a system prompt on the project, every conversation inside inherits it.")
         }
         .sheet(item: $renamingProject) { project in
             ProjectRenameSheet(initial: project.name) { name in
                 chat.renameProject(project, to: name)
             }
-            .environmentObject(loc)
         }
         .sheet(item: $promptProject) { p in
             PromptEditorSheet(
-                title: loc.t("Prompt del proyecto \"%@\"", "Project prompt for \"%@\"", "\(p.name)"),
-                hint: loc.t("Lo heredan todas las conversaciones del proyecto que no tengan prompt propio.",
-                            "Inherited by every conversation in the project without its own prompt."),
+                title: "Project prompt for \"\(p.name)\"",
+                hint: "Inherited by every conversation in the project without its own prompt.",
                 initial: p.systemPrompt
             ) { chat.setProjectPrompt(p, $0) }
         }
         .sheet(item: $promptConversation) { c in
             PromptEditorSheet(
-                title: loc.t("Prompt de esta conversación", "This conversation's prompt"),
-                hint: loc.t("Sustituye al prompt del proyecto y al global solo en esta conversación. Vacío = heredar.",
-                            "Overrides the project and global prompts for this conversation only. Empty = inherit."),
+                title: "This conversation's prompt",
+                hint: "Overrides the project and global prompts for this conversation only. Empty = inherit.",
                 initial: c.systemPrompt ?? ""
             ) { chat.setConversationPrompt(c, $0) }
         }
-        .alert(loc.t("Conversaciones", "Conversations"),
+        .alert("Conversations",
                isPresented: Binding(get: { archiveMessage != nil },
                                     set: { if !$0 { archiveMessage = nil } })) {
-            Button(loc.t("Aceptar", "OK")) { archiveMessage = nil }
+            Button("OK") { archiveMessage = nil }
         } message: {
             Text(archiveMessage ?? "")
         }
         .confirmationDialog(
-            loc.t("¿Borrar las %@ conversaciones?", "Delete all %@ conversations?", "\(chat.conversations.count)"),
+            "Delete all \(chat.conversations.count) conversations?",
             isPresented: $confirmDeleteAll, titleVisibility: .visible
         ) {
-            Button(loc.t("Borrar todas", "Delete all"), role: .destructive) { chat.deleteAll() }
-            Button(loc.t("Cancelar", "Cancel"), role: .cancel) {}
+            Button("Delete all", role: .destructive) { chat.deleteAll() }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(loc.t("No se puede deshacer. Tus proyectos y sus prompts se conservan; exporta antes si quieres una copia.",
-                       "This cannot be undone. Your projects and their prompts are kept; export first if you want a copy."))
+            Text("This cannot be undone. Your projects and their prompts are kept; export first if you want a copy.")
         }
     }
 
@@ -2797,21 +2723,21 @@ struct ConversationListView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(loc.t("Nuevo proyecto", "New project"))
+                .accessibilityLabel("New project")
             }
         }
     }
 
     private var chatsHeader: some View {
         HStack {
-            Text(loc.t("Conversaciones", "Chats"))
+            Text("Chats")
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.primary)
                 .textCase(nil)
             Spacer()
             Text(ungroupedDropIsTargeted
-                 ? loc.t("Soltar aquí", "Drop here")
-                 : sortOrder.label(loc))
+                 ? "Drop here"
+                 : sortOrder.label)
                 .font(.caption)
                 .foregroundStyle(ungroupedDropIsTargeted
                                  ? AnyShapeStyle(Color.appAccent)
@@ -2834,7 +2760,7 @@ struct ConversationListView: View {
 
     private func conversationTitle(_ conversation: Conversation) -> String {
         if conversation.title.isEmpty && conversation.messages.isEmpty {
-            return loc.t("Nueva conversación", "New chat")
+            return "New chat"
         }
         return chat.displayTitle(conversation)
     }
@@ -2848,9 +2774,9 @@ struct ConversationListView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let result = try chat.importArchiveData(Data(contentsOf: url))
-            var message = loc.t("Se importaron %@ conversaciones nuevas.", "Imported %@ new conversations.", "\(result.imported)")
+            var message = "Imported \(result.imported) new conversations."
             if result.skippedLines > 0 {
-                message += loc.t(" Se omitieron %@ líneas defectuosas.", " %@ malformed line(s) were skipped.", "\(result.skippedLines)")
+                message += " \(result.skippedLines) malformed line(s) were skipped."
             }
             archiveMessage = message
         } catch {
@@ -2865,8 +2791,7 @@ struct ConversationListView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try chat.exportArchiveData().write(to: url, options: .atomic)
-            archiveMessage = loc.t("Historial exportado correctamente.",
-                                   "Conversation history exported successfully.")
+            archiveMessage = "Conversation history exported successfully."
         } catch {
             archiveMessage = error.localizedDescription
         }
@@ -2879,8 +2804,7 @@ struct ConversationListView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try chat.exportJSONLData().write(to: url, options: .atomic)
-            archiveMessage = loc.t("Historial JSONL compatible con llama.cpp exportado correctamente.",
-                                   "llama.cpp-compatible JSONL history exported successfully.")
+            archiveMessage = "llama.cpp-compatible JSONL history exported successfully."
         } catch {
             archiveMessage = error.localizedDescription
         }
@@ -2892,9 +2816,8 @@ struct ConversationListView: View {
             .replacingOccurrences(of: "/", with: "-") + ".md"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try chat.exportText(c, loc).write(to: url, atomically: true, encoding: .utf8)
-            archiveMessage = loc.t("Conversación exportada correctamente.",
-                                   "Conversation exported successfully.")
+            try chat.exportText(c).write(to: url, atomically: true, encoding: .utf8)
+            archiveMessage = "Conversation exported successfully."
         } catch {
             archiveMessage = error.localizedDescription
         }
@@ -2919,8 +2842,7 @@ struct ConversationListView: View {
             if !p.systemPrompt.trimmingCharacters(in: .whitespaces).isEmpty {
                 Image(systemName: "text.bubble")
                     .font(.caption2).foregroundStyle(.tertiary)
-                    .help(loc.t("Este proyecto tiene prompt de sistema propio.",
-                                "This project has its own system prompt."))
+                    .help("This project has its own system prompt.")
             }
             Spacer(minLength: 4)
             Text("\(chat.conversations.filter { $0.projectID == p.id }.count)")
@@ -2946,30 +2868,30 @@ struct ConversationListView: View {
             dropTargetProjectID = targeted ? p.id : (dropTargetProjectID == p.id ? nil : dropTargetProjectID)
         }
         .contextMenu {
-            Button(loc.t("Nueva conversación aquí", "New chat here")) {
+            Button("New chat here") {
                 chat.setProjectCollapsed(p, false)
                 chat.newConversation(in: p.id)
             }
-            Button(loc.t("Prompt del proyecto…", "Project prompt…")) { promptProject = p }
+            Button("Project prompt…") { promptProject = p }
             Button(p.workingDirectory == nil
-                   ? loc.t("Carpeta del proyecto…", "Project folder…")
-                   : loc.t("Cambiar carpeta del proyecto…", "Change project folder…")) {
+                   ? "Project folder…"
+                   : "Change project folder…") {
                 chat.pickProjectWorkingDirectory(p)
             }
             if p.workingDirectory != nil {
-                Button(loc.t("Quitar carpeta del proyecto", "Clear project folder")) {
+                Button("Clear project folder") {
                     chat.setProjectWorkingDirectory(p, nil)
                 }
             }
-            Button(loc.t("Renombrar…", "Rename…")) {
+            Button("Rename…") {
                 renamingProject = p
             }
-            Button((p.pinned ?? false) ? loc.t("Desfijar proyecto", "Unpin project")
-                                       : loc.t("Fijar proyecto", "Pin project")) {
+            Button((p.pinned ?? false) ? "Unpin project"
+                                       : "Pin project") {
                 chat.togglePinProject(p)
             }
             Divider()
-            Button(loc.t("Eliminar proyecto", "Delete project"), role: .destructive) {
+            Button("Delete project", role: .destructive) {
                 chat.deleteProject(p)
             }
         }
@@ -3003,8 +2925,7 @@ struct ConversationListView: View {
             if !(c.systemPrompt ?? "").isEmpty {
                 Image(systemName: "text.bubble")
                     .font(.caption2).foregroundStyle(.tertiary)
-                    .help(loc.t("Esta conversación tiene prompt propio.",
-                                "This conversation has its own prompt."))
+                    .help("This conversation has its own prompt.")
             }
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 11, weight: .semibold))
@@ -3012,21 +2933,20 @@ struct ConversationListView: View {
                                  ? AnyShapeStyle(Color.appAccent)
                                  : AnyShapeStyle(.quaternary))
                 .frame(width: 18, height: 26)
-                .help(loc.t("Puedes arrastrar toda la fila a un proyecto.",
-                            "You can drag the entire row into a project."))
+                .help("You can drag the entire row into a project.")
             Menu {
-                Button((c.pinned ?? false) ? loc.t("Desfijar", "Unpin") : loc.t("Fijar", "Pin")) {
+                Button((c.pinned ?? false) ? "Unpin" : "Pin") {
                     chat.togglePin(c)
                 }
-                Button(loc.t("Renombrar…", "Rename…")) {
+                Button("Rename…") {
                     renameText = conversationTitle(c)
                     renaming = c
                 }
-                Button(loc.t("Prompt de esta conversación…", "This conversation's prompt…")) {
+                Button("This conversation's prompt…") {
                     promptConversation = c
                 }
                 Divider()
-                Button(loc.t("Eliminar", "Delete"), role: .destructive) { chat.delete(c) }
+                Button("Delete", role: .destructive) { chat.delete(c) }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 12, weight: .medium))
@@ -3036,7 +2956,7 @@ struct ConversationListView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .opacity(hoveredConversationID == c.id || chat.currentID == c.id ? 1 : 0)
-            .accessibilityLabel(loc.t("Acciones de la conversación", "Conversation actions"))
+            .accessibilityLabel("Conversation actions")
         }
         .padding(.leading, 0)
         .padding(.trailing, 6)
@@ -3072,18 +2992,18 @@ struct ConversationListView: View {
                       ? AppTheme.accent(accentRaw).opacity(0.26) : Color.clear)
                 .padding(.horizontal, 13))
         .contextMenu {
-            Button((c.pinned ?? false) ? loc.t("Desfijar", "Unpin") : loc.t("Fijar", "Pin")) {
+            Button((c.pinned ?? false) ? "Unpin" : "Pin") {
                 chat.togglePin(c)
             }
-            Button(loc.t("Renombrar…", "Rename…")) {
+            Button("Rename…") {
                 renameText = conversationTitle(c)
                 renaming = c
             }
-            Button(loc.t("Prompt de esta conversación…", "This conversation's prompt…")) {
+            Button("This conversation's prompt…") {
                 promptConversation = c
             }
-            Menu(loc.t("Mover a proyecto", "Move to project")) {
-                Button(loc.t("Ninguno", "None")) { chat.move(c, toProject: nil) }
+            Menu("Move to project") {
+                Button("None") { chat.move(c, toProject: nil) }
                 ForEach(sortedProjects) { p in
                     Button(p.name + (c.projectID == p.id ? " ✓" : "")) {
                         chat.move(c, toProject: p.id)
@@ -3091,14 +3011,14 @@ struct ConversationListView: View {
                 }
             }
             Divider()
-            Button(loc.t("Copiar conversación", "Copy conversation")) {
+            Button("Copy conversation") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(chat.exportText(c, loc), forType: .string)
+                NSPasteboard.general.setString(chat.exportText(c), forType: .string)
             }
-            Button(loc.t("Exportar a Markdown…", "Export to Markdown…")) {
+            Button("Export to Markdown…") {
                 exportMarkdown(c)
             }
-            Button(loc.t("Eliminar", "Delete"), role: .destructive) { chat.delete(c) }
+            Button("Delete", role: .destructive) { chat.delete(c) }
         }
     }
 }
@@ -3106,7 +3026,6 @@ struct ConversationListView: View {
 
 /// Compact project-name editor using the same surfaces as the rest of Chat.
 private struct ProjectRenameSheet: View {
-    @EnvironmentObject private var loc: Localizer
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @FocusState private var focused: Bool
@@ -3126,10 +3045,9 @@ private struct ProjectRenameSheet: View {
             HStack(spacing: 13) {
                 SectionGlyph(systemName: "folder")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(loc.t("Renombrar proyecto", "Rename project"))
+                    Text("Rename project")
                         .font(.title3.weight(.semibold))
-                    Text(loc.t("El nuevo nombre aparecerá en la barra lateral.",
-                               "The new name will appear in the sidebar."))
+                    Text("The new name will appear in the sidebar.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -3140,8 +3058,8 @@ private struct ProjectRenameSheet: View {
             Divider()
 
             SettingsRowGroup {
-                SettingsRow(icon: "tag", title: loc.t("Nombre", "Name")) {
-                    TextField(loc.t("Nombre del proyecto", "Project name"), text: $name)
+                SettingsRow(icon: "tag", title: "Name") {
+                    TextField("Project name", text: $name)
                         .focused($focused)
                         .workspaceTextField(width: 280)
                 }
@@ -3152,10 +3070,10 @@ private struct ProjectRenameSheet: View {
 
             HStack(spacing: 10) {
                 Spacer()
-                Button(loc.t("Cancelar", "Cancel")) { dismiss() }
+                Button("Cancel") { dismiss() }
                     .glassButton()
                     .keyboardShortcut(.cancelAction)
-                Button(loc.t("Guardar", "Save"), systemImage: "checkmark", action: saveName)
+                Button("Save", systemImage: "checkmark", action: saveName)
                     .glassButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmedName.isEmpty)

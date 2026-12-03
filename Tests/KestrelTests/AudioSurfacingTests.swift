@@ -33,16 +33,15 @@ final class AudioSurfacingTests: CheckCase {
                        "an IO failure must never read as the no-speech verdict: \(message)")
     }
 
-    /// An empty-but-readable transcript keeps the existing bilingual
-    /// no-speech verdict, exactly as before the conversion.
+    /// An empty-but-readable transcript keeps the English no-speech verdict.
     func testEmptyButReadableSRTKeepsTheNoSpeechVerdict() {
         XCTAssertEqual(AudioStudioController.transcriptionFailure(read: .success(""), parsedCues: []),
-                       "No se detectó voz / no speech was detected.",
-                       "the bilingual no-speech verdict is preserved exactly for an empty parse")
+                       "No speech was detected.",
+                       "the no-speech verdict is preserved for an empty parse")
     }
 
     func testReadableCuesProduceNoFailure() {
-        let raw = "1\n00:00:01,250 --> 00:00:03,500\nPrimera línea\n"
+        let raw = "1\n00:00:01,250 --> 00:00:03,500\nFirst line\n"
         let parsed = SubtitleCue.parseSRT(raw)
         XCTAssertFalse(parsed.isEmpty, "the planted SRT must parse")
         XCTAssertNil(AudioStudioController.transcriptionFailure(read: .success(raw), parsedCues: parsed),
@@ -55,7 +54,7 @@ final class AudioSurfacingTests: CheckCase {
     /// controller's error channel instead of producing a silent empty export.
     @MainActor func testUnserializableJSONExportSurfacesOnTheErrorChannel() {
         let studio = AudioStudioController()
-        let nanCue = SubtitleCue(id: 1, start: .nan, end: 1, text: "hola")
+        let nanCue = SubtitleCue(id: 1, start: .nan, end: 1, text: "hello")
         let content = studio.exportContent(for: .json, cues: [nanCue])
         XCTAssertEqual(content, "", "an unserializable export must not fabricate content")
         let message = studio.error ?? ""
@@ -65,7 +64,7 @@ final class AudioSurfacingTests: CheckCase {
 
     @MainActor func testHealthyJSONExportIsByteIdentical() throws {
         let studio = AudioStudioController()
-        let cues = [SubtitleCue(id: 1, start: 1.25, end: 3.5, text: "hola mundo")]
+        let cues = [SubtitleCue(id: 1, start: 1.25, end: 3.5, text: "hello world")]
         let content = studio.exportContent(for: .json, cues: cues)
         let rows: [[String: Any]] = cues.map {
             ["id": $0.id, "start": $0.start, "end": $0.end, "text": $0.text]
@@ -122,18 +121,18 @@ final class AudioSurfacingTests: CheckCase {
 
     func testHealthyServerResponseStillParses() {
         let plain = SpeechDictationController.serverTranscript(
-            data: Data(#"{"text": " Hola mundo. "}"#.utf8), timestamped: false)
+            data: Data(#"{"text": " Hello world. "}"#.utf8), timestamped: false)
         guard case .success(let text) = plain else {
             return XCTFail("a healthy plain response must parse")
         }
-        XCTAssertEqual(text, " Hola mundo. ")
+        XCTAssertEqual(text, " Hello world. ")
         let segments = SpeechDictationController.serverTranscript(
-            data: Data(#"{"segments":[{"start":62.5,"text":" Hola desde la GPU. "}]}"#.utf8),
+            data: Data(#"{"segments":[{"start":62.5,"text":" Hello from the GPU. "}]}"#.utf8),
             timestamped: true)
         guard case .success(let timestamped) = segments else {
             return XCTFail("a healthy segments response must parse")
         }
-        XCTAssertEqual(timestamped, "[00:01:02] Hola desde la GPU.")
+        XCTAssertEqual(timestamped, "[00:01:02] Hello from the GPU.")
     }
 
     // MARK: - SpeechDictation:436/:439 — transcript output file read
@@ -159,12 +158,12 @@ final class AudioSurfacingTests: CheckCase {
     func testReadableTranscriptOutputFileStillParses() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Kestrel-check-\(UUID().uuidString).txt")
-        try "Hola mundo.".write(to: url, atomically: true, encoding: .utf8)
+        try "Hello world.".write(to: url, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: url) }
         guard case .success(let raw) = SpeechDictationController.transcriptOutput(url: url, timestamped: false) else {
             return XCTFail("a readable output file must parse")
         }
-        XCTAssertEqual(raw, "Hola mundo.")
+        XCTAssertEqual(raw, "Hello world.")
     }
 
     // MARK: - WhisperModel:59 — parsed vs unparseable timestamped payload
@@ -184,17 +183,17 @@ final class AudioSurfacingTests: CheckCase {
     }
 
     func testTimestampedOutputIsIdenticalForParseablePayloads() throws {
-        let segments = #"{"segments":[{"start":62.5,"text":" Hola desde la GPU. "}]}"#
+        let segments = #"{"segments":[{"start":62.5,"text":" Hello from the GPU. "}]}"#
         XCTAssertEqual(try WhisperTranscript.parsedTimestamped(jsonData: Data(segments.utf8)),
-                       "[00:01:02] Hola desde la GPU.")
-        let transcription = #"{"transcription":[{"timestamps":{"from":"00:01:02,500"},"text":" Hola mundo. "}]}"#
+                       "[00:01:02] Hello from the GPU.")
+        let transcription = #"{"transcription":[{"timestamps":{"from":"00:01:02,500"},"text":" Hello world. "}]}"#
         XCTAssertEqual(try WhisperTranscript.parsedTimestamped(jsonData: Data(transcription.utf8)),
-                       "[00:01:02] Hola mundo.")
+                       "[00:01:02] Hello world.")
         // The optional form keeps its contract: nil only for unparseable.
         XCTAssertNil(WhisperTranscript.timestamped(jsonData: Data("garbage".utf8)),
                      "the optional form still maps unparseable payloads to nil")
         XCTAssertEqual(WhisperTranscript.timestamped(jsonData: Data(segments.utf8)),
-                       "[00:01:02] Hola desde la GPU.")
+                       "[00:01:02] Hello from the GPU.")
     }
 }
 

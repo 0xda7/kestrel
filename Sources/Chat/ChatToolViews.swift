@@ -6,7 +6,6 @@ import SwiftUI
 
 struct ToolCallCard: View {
     let call: ChatToolCall
-    @EnvironmentObject private var loc: Localizer
     @State private var expanded = false
 
     private var presentation: ToolCallPresentation { .make(call) }
@@ -46,7 +45,7 @@ struct ToolCallCard: View {
         }
         .padding(10)
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-        .accessibilityLabel(loc.t("Llamada a herramienta %@", "Tool call %@", "\(call.name)"))
+        .accessibilityLabel("Tool call \(call.name)")
     }
 }
 

@@ -263,7 +263,6 @@ extension View {
 /// The name field owns its own state so typing does not recompute the whole
 /// Settings body, which probes the selected GGUF on every pass.
 struct ProfileNameField: View {
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var profileStore: ProfileStore
     @State private var name = ""
 
@@ -271,17 +270,15 @@ struct ProfileNameField: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            TextField(loc.t("Nombre del perfil (p. ej. Código, Chat rápido)",
-                            "Profile name (e.g. Coding, Quick chat)"), text: $name)
+            TextField("Profile name (e.g. Coding, Quick chat)", text: $name)
                 .workspaceTextField()
                 .lineLimit(1)
                 .onSubmit(save)
-            Button(loc.t("Guardar actual", "Save current"), action: save)
+            Button("Save current", action: save)
                 .glassButton()
                 .fixedSize()
                 .disabled(trimmed.isEmpty)
-                .infoTip(loc.t("Guarda toda la configuración actual (modelo incluido) con este nombre.",
-                               "Saves the entire current configuration (model included) under this name."))
+                .infoTip("Saves the entire current configuration (model included) under this name.")
         }
     }
 

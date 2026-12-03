@@ -9,7 +9,6 @@ struct SubtitlePreview: View {
     @ObservedObject private var playback: AudioPlaybackState
     @Binding var followPlayback: Bool
     let editing: Bool
-    @EnvironmentObject private var loc: Localizer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var searchText = ""
     @State private var replacement = ""
@@ -81,7 +80,7 @@ struct SubtitlePreview: View {
     }
 
     private var emptyTitle: String {
-        studio.isBusy ? loc.t("Procesando", "Processing") : loc.t("Sin subtítulos todavía", "No subtitles yet")
+        studio.isBusy ? "Processing" : "No subtitles yet"
     }
 
     private var emptyIcon: String {
@@ -90,9 +89,7 @@ struct SubtitlePreview: View {
 
     private var emptyDescription: String {
         studio.isBusy
-            ? loc.t("Los segmentos aparecerán cuando Whisper termine.",
-                    "Segments will appear when Whisper finishes.")
-            : loc.t("Configura el resultado y pulsa Crear subtítulos.",
-                    "Configure the result and press Create subtitles.")
+            ? "Segments will appear when Whisper finishes."
+            : "Configure the result and press Create subtitles."
     }
 }

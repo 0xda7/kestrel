@@ -452,7 +452,6 @@ private struct MDTable: View {
 struct CodeBlock: View {
     let language: String
     let content: String
-    @EnvironmentObject var loc: Localizer
     @State private var copied = false
     @State private var previewing = false
 
@@ -466,26 +465,26 @@ struct CodeBlock: View {
                 Button {
                     previewing = true
                 } label: {
-                    Label(loc.t("Ampliar código", "Expand code"),
+                    Label("Expand code",
                           systemImage: "arrow.up.left.and.arrow.down.right")
                               .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .help(loc.t("Abrir código en una vista amplia", "Open code in a larger view"))
+                .help("Open code in a larger view")
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(content, forType: .string)
                     copied = true
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
                 } label: {
-                    Label(loc.t("Copiar código", "Copy code"),
+                    Label("Copy code",
                           systemImage: copied ? "checkmark" : "doc.on.doc")
                               .labelStyle(.iconOnly)
                         .font(.system(size: 10))
                         .foregroundStyle(copied ? .green : .secondary)
                 }
                 .buttonStyle(.borderless)
-                .help(loc.t("Copiar código", "Copy code"))
+                .help("Copy code")
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(Color(nsColor: OneDarkPro.background).brightness(-0.04))
@@ -501,7 +500,6 @@ struct CodeBlock: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .sheet(isPresented: $previewing) {
             CodePreview(language: language, content: content)
-                .environmentObject(loc)
         }
     }
 }

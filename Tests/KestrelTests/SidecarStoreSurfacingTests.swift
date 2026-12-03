@@ -264,7 +264,7 @@ final class SidecarStoreSurfacingTests: CheckCase {
     func testPromptLibrarySaveRoundTrips() throws {
         let dir = try tempDirectory()
         let url = dir.appendingPathComponent("prompt-library.json")
-        let templates = [PromptTemplate(name: "mía", body: "hola {{name}}")]
+        let templates = [PromptTemplate(name: "mine", body: "hello {{name}}")]
 
         PromptLibrary.save(templates, to: url)
         XCTAssertEqual(PromptLibrary.load(from: url), templates)

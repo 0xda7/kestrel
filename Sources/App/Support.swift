@@ -1321,11 +1321,10 @@ enum ToolSupport {
         UserDefaults.standard.set(blocked, forKey: SettingsKeys.toolsUnsupportedModels)
     }
 
-    /// Returns the tools-runtime problem as a bilingual pair (Spanish, then
-    /// English) for `Localizer.t` when the configured backend cannot actually
-    /// run on this machine. Empty configuration means "run tools right here"
-    /// and is never a problem here.
-    static func toolsRuntimeProblem(_ configuration: String) -> (es: String, en: String)? {
+    /// Returns the tools-runtime problem when the configured backend cannot
+    /// actually run on this machine. Empty configuration means "run tools
+    /// right here" and is never a problem here.
+    static func toolsRuntimeProblem(_ configuration: String) -> String? {
         let trimmed = configuration.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let scheme = trimmed.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
@@ -1338,12 +1337,10 @@ enum ToolSupport {
         case "ssh":
             binary = "ssh"
         default:
-            return (es: "Formato de aislamiento no reconocido: \(trimmed). Usa docker:imagen, podman:imagen, docker-container:id o ssh:destino.",
-                    en: "Unrecognized isolation format: \(trimmed). Use docker:image, podman:image, docker-container:id, or ssh:target.")
+            return "Unrecognized isolation format: \(trimmed). Use docker:image, podman:image, docker-container:id, or ssh:target."
         }
         guard ToolRuntimeLocator.locate(binary) == nil else { return nil }
-        return (es: "El programa «\(binary)» no está instalado, así que el aislamiento \(scheme) no puede ejecutarse. Instálalo o borra el ajuste para ejecutar las herramientas aquí.",
-                en: "The \(binary) program is not installed, so \(scheme) isolation cannot run. Install it or clear the setting to run tools right here.")
+        return "The \(binary) program is not installed, so \(scheme) isolation cannot run. Install it or clear the setting to run tools right here."
     }
 }
 

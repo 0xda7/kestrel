@@ -300,7 +300,7 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
             if let free = Self.capacityShortfall(available: capacity, remaining: remaining) {
                 let neededGB = Double(remaining) / 1_073_741_824
                 let freeGB = Double(free) / 1_073_741_824
-                phase = .failed(String(format: "Espacio insuficiente: %.1f GB libres, %.1f GB necesarios / not enough disk space", freeGB, neededGB))
+                phase = .failed(String(format: "Not enough disk space: %.1f GB free, %.1f GB needed", freeGB, neededGB))
                 return
             }
             totalMB = Double(needed) / 1_048_576
@@ -349,7 +349,7 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
     }
 
     func cancel() {
-        phase = .failed("Cancelada / cancelled")
+        phase = .failed("Cancelled")
         task?.cancel()
         if let closeError = sink.close() {
             // Census W8 Models:131 (T2-3 chunk E): the cancellation above is
@@ -384,7 +384,7 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
     /// open, phase, totals). Returns the disposition to answer URLSession with.
     @MainActor private func respond(to response: URLResponse) -> URLSession.ResponseDisposition {
         guard let http = response as? HTTPURLResponse else {
-            phase = .failed("Respuesta de descarga inválida / invalid download response")
+            phase = .failed("Invalid download response")
             return .cancel
         }
         let offset = requestedOffset
@@ -406,7 +406,7 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
             case .alreadyComplete:
                 total = expectedBytes
             case .reject:
-                phase = .failed("El servidor rechazó la reanudación / server rejected resume request")
+                phase = .failed("Server rejected resume request")
                 return .cancel
             }
             if let total, total > 0 { totalMB = Double(total) / 1_048_576 }
@@ -492,7 +492,7 @@ final class DownloadItem: NSObject, ObservableObject, Identifiable, URLSessionDa
                     AppLog.downloads.error("Could not discard the corrupt download \(staging.lastPathComponent, privacy: .public); remove it manually: \(error.localizedDescription, privacy: .public)")
                 }
                 AppLog.downloads.error("checksum mismatch for \(self.fileName)")
-                self.phase = .failed("Checksum SHA-256 no coincide: descarga corrupta, reintenta / checksum mismatch: corrupt download, retry")
+                self.phase = .failed("Checksum mismatch: corrupt download, retry")
             }
         }
     }

@@ -9,7 +9,6 @@ import SwiftUI
 struct MenuBarLabel: View {
     @ObservedObject var server: ServerController
     @ObservedObject var vram: VRAMMonitor
-    @ObservedObject var loc: Localizer
     @AppStorage(SettingsKeys.menuBarGPU) private var menuBarGPU = "panel"
 
     /// A crashed engine used to look exactly like a stopped one from here, which is
@@ -25,10 +24,10 @@ struct MenuBarLabel: View {
 
     private var stateLabel: String {
         switch server.state {
-        case .running:  return loc.t("Kestrel: servidor activo", "Kestrel: server running")
-        case .starting: return loc.t("Kestrel: iniciando", "Kestrel: starting")
-        case .failed:   return loc.t("Kestrel: el motor falló", "Kestrel: the engine failed")
-        case .stopped:  return loc.t("Kestrel: servidor parado", "Kestrel: server stopped")
+        case .running:  return "Kestrel: server running"
+        case .starting: return "Kestrel: starting"
+        case .failed:   return "Kestrel: the engine failed"
+        case .stopped:  return "Kestrel: server stopped"
         }
     }
 

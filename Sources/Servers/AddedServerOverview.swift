@@ -6,7 +6,6 @@ import SwiftUI
 
 struct AddedServerOverview: View {
     @ObservedObject var server: ServerController
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var manager: ServerManager
     @EnvironmentObject private var control: ControlPanelState
     @State private var configuring = false

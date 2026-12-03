@@ -184,11 +184,11 @@ final class BenchmarkController: ObservableObject {
         let benchPath = URL(fileURLWithPath: settings.serverBinary)
             .deletingLastPathComponent().appendingPathComponent("llama-bench").path
         guard FileManager.default.fileExists(atPath: benchPath) else {
-            replaceOutput("llama-bench no encontrado / not found: \(benchPath)")
+            replaceOutput("llama-bench not found: \(benchPath)")
             return
         }
         guard FileManager.default.fileExists(atPath: settings.modelPath) else {
-            replaceOutput("Modelo no encontrado / model not found")
+            replaceOutput("Model not found")
             return
         }
 
@@ -247,11 +247,11 @@ final class BenchmarkController: ObservableObject {
     func runReal(settings base: ServerSettings) {
         guard !running, !sweeping else { return }
         guard FileManager.default.fileExists(atPath: base.serverBinary) else {
-            replaceOutput("llama-server no encontrado / not found: \(base.serverBinary)")
+            replaceOutput("llama-server not found: \(base.serverBinary)")
             return
         }
         guard FileManager.default.fileExists(atPath: base.modelPath) else {
-            replaceOutput("Modelo no encontrado / model not found")
+            replaceOutput("Model not found")
             return
         }
 
@@ -279,18 +279,18 @@ final class BenchmarkController: ObservableObject {
             }
             process = p
 
-            emit("… cargando modelo / loading model\n")
+            emit("… loading model\n")
             guard await waitForHealth(port: s.port, process: p) else {
-                emit("→ el servidor no arrancó / server did not start\n")
+                emit("→ server did not start\n")
                 if let detail = healthTimeoutDetail {
                     emit("   \(detail)\n")
                 }
                 return
             }
 
-            emit("… calentamiento (descartado) / warm-up (discarded)\n")
+            emit("… warm-up (discarded)\n")
             guard await completeOnce(port: s.port, nPredict: 64) != nil else {
-                emit("→ la generación falló / generation failed\n")
+                emit("→ generation failed\n")
                 return
             }
 
@@ -311,7 +311,7 @@ final class BenchmarkController: ObservableObject {
             let pp = median(reps.map(\.pp))
             let accept = reps.compactMap(\.accept).last
             let name = URL(fileURLWithPath: s.modelPath).lastPathComponent
-            let engine = s.serverBinary == ServerSettings.defaultBinary ? "bundled" : "externo"
+            let engine = s.serverBinary == ServerSettings.defaultBinary ? "bundled" : "external"
             history.insert(BenchResult(date: .now, model: name, ncmoe: s.ncmoe,
                                        dmoeK: s.effectiveDynamicMoe ? s.effectiveDynamicMoeSlots : nil, pp: pp, tg: tg,
                                        ctk: s.effectiveCacheTypes.k, ctv: s.effectiveCacheTypes.v, engine: engine,
@@ -325,7 +325,7 @@ final class BenchmarkController: ObservableObject {
                 .init(ncmoe: s.ncmoe, threads: s.threads, tg: tg, pp: pp, date: .now),
                 forModel: s.modelPath)
             let accLine = accept.map { String(format: " · MTP %.0f%%", $0 * 100) } ?? ""
-            emit(String(format: "→ mediana / median: %.2f t/s gen · %.1f t/s prompt%@\n\n", tg, pp, accLine))
+            emit(String(format: "→ median: %.2f t/s gen · %.1f t/s prompt%@\n\n", tg, pp, accLine))
             fileLog.prune()
         }
     }
@@ -439,7 +439,7 @@ final class BenchmarkController: ObservableObject {
         let tgTest = "tg\(settings.benchTGClamped)"
         if let pp = speed(ppTest), let tg = speed(tgTest) {
             let name = URL(fileURLWithPath: settings.modelPath).lastPathComponent
-            let engine = settings.serverBinary == ServerSettings.defaultBinary ? "bundled" : "externo"
+            let engine = settings.serverBinary == ServerSettings.defaultBinary ? "bundled" : "external"
             history.insert(BenchResult(date: .now, model: name, ncmoe: settings.ncmoe,
                                        dmoeK: settings.effectiveDynamicMoe ? settings.effectiveDynamicMoeSlots : nil, pp: pp, tg: tg,
                                        ctk: settings.effectiveCacheTypes.k, ctv: settings.effectiveCacheTypes.v, engine: engine,
@@ -879,8 +879,8 @@ final class BenchmarkController: ObservableObject {
             guard let lowestSafe = fastSafe.min() else {
                 sweepBest = nil
                 sweepStatus = pp.isEmpty
-                    ? "Sweep sin resultados / sweep produced no results"
-                    : "Sweep sin configuración VRAM segura / no VRAM-safe result"
+                    ? "Sweep produced no results"
+                    : "No VRAM-safe result"
                 sweeping = false
                 fileLog.prune()
                 return
@@ -908,7 +908,7 @@ final class BenchmarkController: ObservableObject {
 
             guard let finalPp = pp[recommended], let finalTg = tg[recommended] else {
                 sweepBest = nil
-                sweepStatus = "Sweep sin resultados / sweep produced no results"
+                sweepStatus = "Sweep produced no results"
                 sweeping = false
                 fileLog.prune()
                 return
@@ -916,7 +916,7 @@ final class BenchmarkController: ObservableObject {
 
             var finalSettings = fast
             finalSettings.ncmoe = recommended
-            let engine = finalSettings.serverBinary == ServerSettings.defaultBinary ? "bundled" : "externo"
+            let engine = finalSettings.serverBinary == ServerSettings.defaultBinary ? "bundled" : "external"
             history.insert(BenchResult(date: .now, model: name, ncmoe: recommended,
                                        pp: finalPp, tg: finalTg,
                                        ctk: finalSettings.effectiveCacheTypes.k, ctv: finalSettings.effectiveCacheTypes.v,
@@ -930,10 +930,10 @@ final class BenchmarkController: ObservableObject {
             sweepBest = recommended
             let vpct = vram[recommended].map { String(format: " · VRAM %.0f%%", $0 * 100) } ?? ""
             if let cliff {
-                sweepStatus = String(format: "Óptimo: ncmoe %d (%.0f pp)%@ · cliff %d, prefetch off ≥%d",
+                sweepStatus = String(format: "Optimal: ncmoe %d (%.0f pp)%@ · cliff %d, prefetch off ≥%d",
                                      recommended, finalPp, vpct, cliff, cliff)
             } else {
-                sweepStatus = String(format: "Óptimo: ncmoe %d (%.0f pp)%@", recommended, finalPp, vpct)
+                sweepStatus = String(format: "Optimal: ncmoe %d (%.0f pp)%@", recommended, finalPp, vpct)
             }
             sweeping = false
             fileLog.prune()
@@ -958,7 +958,7 @@ final class BenchmarkController: ObservableObject {
 
     func recordShared(cfg: ServerSettings, pp: Double, tg: Double) {
         let name = URL(fileURLWithPath: cfg.modelPath).lastPathComponent
-        let engine = cfg.serverBinary == ServerSettings.defaultBinary ? "bundled" : "externo"
+        let engine = cfg.serverBinary == ServerSettings.defaultBinary ? "bundled" : "external"
         history.insert(BenchResult(date: .now, model: name, ncmoe: cfg.ncmoe,
                                        dmoeK: cfg.effectiveDynamicMoe ? cfg.effectiveDynamicMoeSlots : nil, pp: pp, tg: tg,
                                    ctk: cfg.effectiveCacheTypes.k, ctv: cfg.effectiveCacheTypes.v, engine: engine,

@@ -573,8 +573,8 @@ extension ServerSettings {
     /// Micro-batch sizes offered in the UI. 0 leaves the engine's own 512.
     nonisolated static let ubatchOptions = [0, 1024, 2048, 4096]
 
-    nonisolated static func ubatchLabel(_ value: Int, loc: Localizer) -> String {
-        value == 0 ? loc.t("512 (por defecto)", "512 (default)") : String(value)
+    nonisolated static func ubatchLabel(_ value: Int) -> String {
+        value == 0 ? "512 (default)" : String(value)
     }
 
     /// Remembers the ncmoe the user settled on for a MoE model, so selecting

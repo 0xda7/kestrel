@@ -90,16 +90,15 @@ final class AgentLoopTests: CheckCase {
 
     /// English-only agent path (operator directive 2026-10-14): the raw
     /// strings that reach the chat transcript — stream defaults, the context
-    /// guard, tool rejection — must never carry a second language. The
-    /// bilingual "es / en" pairs through loc.t() resolve to English at
-    /// runtime and are fine; these bypass the localizer, so they are pinned
-    /// directly.
+    /// guard, turn-budget pause, tool rejection — must never carry a second
+    /// language.
     func testAgentPathStringsAreEnglishOnly() {
         let texts = [
             ChatStore.streamedError(from: ["error": ""]) ?? "",
             ChatStore.emptyResponseMessage(finishReason: "length"),
             ChatStore.emptyResponseMessage(finishReason: nil),
             ChatStore.contextOverflowNotice(estimated: 71_000, window: 65_536),
+            ChatStore.turnBudgetExhaustedNotice(limit: 10),
             ChatStore.toolsRejectedMessage,
         ]
         for text in texts {

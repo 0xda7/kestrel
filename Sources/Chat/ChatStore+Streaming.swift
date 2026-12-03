@@ -784,9 +784,9 @@ extension ChatStore {
     }
 
     /// Ends an agent run on turn-budget exhaustion (never a user stop): the
-    /// transcript gets the bilingual pause notice naming the one-tap continue
-    /// action, and the run parks on the continuation card so "Continuar"
-    /// resumes it with a fresh budget over the same history.
+    /// transcript gets the pause notice naming the one-tap continue action,
+    /// and the run parks on the continuation card so "Continue" resumes it
+    /// with a fresh budget over the same history.
     func pauseForTurnExhaustion(conversation id: UUID, turnsUsed: Int) {
         let limit = Self.configuredAgentTurnLimit
         if pendingAgentContinuation == nil,
@@ -924,7 +924,7 @@ extension ChatStore {
                     // A remote provider stall must not stop the local engine.
                     if self.activeStreamRemote {
                         AppLog.chat.error("remote stream stalled")
-                        self.lastError = "La respuesta remota dejó de llegar / The remote response stopped arriving"
+                        self.lastError = "The remote response stopped arriving"
                         // Cancel the stalled stream task, exactly like the
                         // local stall path: without this, the abandoned task
                         // later runs finish() with empty text, which deletes
@@ -962,7 +962,7 @@ extension ChatStore {
     }
 
     nonisolated static var stallMessage: String {
-        "El motor dejó de responder y se detuvo para liberar memoria. Suele pasar con modelos MoE grandes en GPU AMD: usa un modelo denso (8B) o sube 'Expertos MoE en CPU'. / The engine stopped responding and was stopped to free memory. This happens with large MoE models on AMD GPUs: use a dense model (8B) or raise 'MoE experts on CPU'."
+        "The engine stopped responding and was stopped to free memory. This happens with large MoE models on AMD GPUs: use a dense model (8B) or raise 'MoE experts on CPU'."
     }
 
     // MARK: auto-compaction

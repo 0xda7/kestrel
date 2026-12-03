@@ -13,7 +13,6 @@ struct ServerWebUIButton: View {
 
     @ObservedObject var server: ServerController
     var presentation: Presentation = .labeled
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         Button {
@@ -28,8 +27,8 @@ struct ServerWebUIButton: View {
         .disabled(server.state != .running)
         .opacity(server.state == .running ? 1 : 0.48)
         .help(server.state == .running
-              ? loc.t("Abrir la WebUI de este servidor", "Open this server's WebUI")
-              : loc.t("Inicia este servidor para abrir su WebUI", "Start this server to open its WebUI"))
-        .accessibilityLabel(loc.t("Abrir WebUI", "Open WebUI"))
+              ? "Open this server's WebUI"
+              : "Start this server to open its WebUI")
+        .accessibilityLabel("Open WebUI")
     }
 }

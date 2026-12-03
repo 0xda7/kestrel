@@ -7,7 +7,6 @@ import SwiftUI
 struct ToolPermissionCard: View {
     let request: PendingToolPermission
     let decide: (ToolPermissionDecision) -> Void
-    @EnvironmentObject private var loc: Localizer
     @State private var showingArguments = false
 
     var body: some View {
@@ -18,13 +17,12 @@ struct ToolPermissionCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(request.displayName).font(.callout.weight(.semibold))
                     Text(request.writesData
-                         ? loc.t("Puede modificar archivos o ejecutar acciones.",
-                                 "Can modify files or run actions.")
-                         : loc.t("Solicita acceso de lectura.", "Requests read access."))
+                         ? "Can modify files or run actions."
+                         : "Requests read access.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(loc.t("Ver argumentos", "Show arguments"), systemImage: "chevron.down") {
+                Button("Show arguments", systemImage: "chevron.down") {
                     showingArguments.toggle()
                 }
                     .labelStyle(.iconOnly)
@@ -41,20 +39,19 @@ struct ToolPermissionCard: View {
             if request.name == ChatToolsService.execShellToolName {
                 // KES-05: shell execution confirms every call — there is no
                 // standing consent for arbitrary commands on this account.
-                Text(loc.t("Los comandos del shell piden confirmación cada vez.",
-                           "Shell commands ask for confirmation every time."))
+                Text("Shell commands ask for confirmation every time.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
             HStack {
-                Button(loc.t("Denegar", "Deny"), role: .destructive) { decide(.deny) }
+                Button("Deny", role: .destructive) { decide(.deny) }
                 Spacer()
                 if request.name != ChatToolsService.execShellToolName {
                     if request.serverID != nil {
-                        Button(loc.t("Siempre este servidor", "Always this server")) { decide(.alwaysServer) }
+                        Button("Always this server") { decide(.alwaysServer) }
                     }
-                    Button(loc.t("Permitir siempre en esta sesión", "Always for this session")) { decide(.always) }
+                    Button("Always for this session") { decide(.always) }
                 }
-                Button(loc.t("Permitir una vez", "Allow once")) { decide(.once) }
+                Button("Allow once") { decide(.once) }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }

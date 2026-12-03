@@ -42,7 +42,7 @@ final class UpdateSwapSafetyTests: CheckCase {
                 return XCTFail("set-aside failure must surface as UpdateError")
             }
             let m = updateError.message
-            XCTAssertTrue(m.contains("without touching anything") || m.contains("sin tocar nada"),
+            XCTAssertTrue(m.contains("without touching anything"),
                           "the error names the stopped-before-touching contract")
         }
         XCTAssertFalse(copyRan, "a failed set-aside must never reach the copy")
@@ -76,7 +76,7 @@ final class UpdateSwapSafetyTests: CheckCase {
             let m = updateError.message
             XCTAssertTrue(m.contains("/Applications/Kestrel.old.app"),
                           "the escalation names the aside's exact location")
-            XCTAssertTrue((m.contains("/Applications") && m.contains("drag it back")) || m.contains("arrastrala"),
+            XCTAssertTrue(m.contains("/Applications") && m.contains("drag it back"),
                           "the escalation names the manual recovery action")
         }
     }

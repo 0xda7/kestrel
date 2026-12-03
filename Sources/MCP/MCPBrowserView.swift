@@ -8,7 +8,6 @@ struct MCPBrowserView: View {
     let addAttachment: (ChatAttachment) -> Void
     let insertPrompt: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var loc: Localizer
     @State private var catalog = MCPCatalog()
     @State private var loading = true
     @State private var error: String?
@@ -40,22 +39,22 @@ struct MCPBrowserView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(loc.t("Contenido MCP", "MCP content")).font(.title2.weight(.semibold))
+                Text("MCP content").font(.title2.weight(.semibold))
                 Spacer()
-                Button(loc.t("Cerrar", "Close")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding()
             Divider()
             Picker("", selection: $selectedTab) {
-                Text(loc.t("Recursos", "Resources")).tag(0)
-                Text(loc.t("Prompts", "Prompts")).tag(1)
+                Text("Resources").tag(0)
+                Text("Prompts").tag(1)
             }
             .pickerStyle(.segmented).padding()
-            TextField(loc.t("Buscar", "Search"), text: $query, prompt: Text(loc.t("Nombre o URI", "Name or URI")))
+            TextField("Search", text: $query, prompt: Text("Name or URI"))
                 .workspaceTextField().padding(.horizontal)
             Group {
                 if loading {
-                    ProgressView(loc.t("Consultando servidores…", "Loading servers…"))
+                    ProgressView("Loading servers…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error {
                     ContentUnavailableView(error, systemImage: "exclamationmark.triangle")
@@ -79,7 +78,6 @@ struct MCPBrowserView: View {
                     }
                 }
             }
-            .environmentObject(loc)
         }
         .sheet(item: $selectedTemplate) { template in
             MCPResourceTemplateForm(template: template) { arguments in
@@ -96,13 +94,12 @@ struct MCPBrowserView: View {
                     }
                 }
             }
-            .environmentObject(loc)
         }
     }
 
     private var resourceList: some View {
         List {
-            Section(loc.t("Recursos", "Resources")) {
+            Section("Resources") {
                 ForEach(resources) { resource in
                     HStack(spacing: 10) {
                 Image(systemName: attachedIDs.contains(resource.id) ? "checkmark.circle.fill" : "doc.text")
@@ -115,7 +112,7 @@ struct MCPBrowserView: View {
                 Spacer()
                 if readingID == resource.id { ProgressView().controlSize(.small) }
                 Button(attachedIDs.contains(resource.id)
-                       ? loc.t("Añadido", "Added") : loc.t("Adjuntar", "Attach")) {
+                       ? "Added" : "Attach") {
                     attach(resource)
                 }
                 .disabled(readingID != nil || attachedIDs.contains(resource.id))
@@ -124,7 +121,7 @@ struct MCPBrowserView: View {
                 }
             }
             if !catalog.templates.isEmpty {
-                Section(loc.t("Plantillas", "Templates")) {
+                Section("Templates") {
                     ForEach(matchingTemplates) { template in
                         HStack(spacing: 10) {
                             Image(systemName: attachedIDs.contains(template.id)
@@ -137,7 +134,7 @@ struct MCPBrowserView: View {
                                 Text(template.serverName).font(.caption2).foregroundStyle(.tertiary)
                             }
                             Spacer()
-                            Button(loc.t("Usar", "Use")) { selectedTemplate = template }
+                            Button("Use") { selectedTemplate = template }
                                 .disabled(attachedIDs.contains(template.id))
                         }
                         .padding(.vertical, 3)
@@ -200,7 +197,6 @@ private struct MCPResourceTemplateForm: View {
     let template: MCPResourceTemplateItem
     let submit: ([String: String]) -> Void
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var loc: Localizer
     @State private var values: [String: String] = [:]
 
     var body: some View {
@@ -217,8 +213,8 @@ private struct MCPResourceTemplateForm: View {
             }
             HStack {
                 Spacer()
-                Button(loc.t("Cancelar", "Cancel")) { dismiss() }
-                Button(loc.t("Adjuntar", "Attach")) { submit(values); dismiss() }
+                Button("Cancel") { dismiss() }
+                Button("Attach") { submit(values); dismiss() }
                     .buttonStyle(.borderedProminent)
                     .disabled(template.variables.contains { (values[$0] ?? "").isEmpty })
             }
@@ -231,7 +227,6 @@ private struct MCPPromptForm: View {
     let prompt: MCPPromptItem
     let submit: ([String: String]) -> Void
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var loc: Localizer
     @State private var values: [String: String] = [:]
 
     var body: some View {
@@ -239,7 +234,7 @@ private struct MCPPromptForm: View {
             Text(prompt.title ?? prompt.name).font(.title3.weight(.semibold))
             if let description = prompt.description { Text(description).foregroundStyle(.secondary) }
             if prompt.arguments.isEmpty {
-                Text(loc.t("Este prompt no requiere argumentos.", "This prompt has no arguments."))
+                Text("This prompt has no arguments.")
             } else {
                 Form {
                     ForEach(prompt.arguments) { argument in
@@ -253,8 +248,8 @@ private struct MCPPromptForm: View {
             }
             HStack {
                 Spacer()
-                Button(loc.t("Cancelar", "Cancel")) { dismiss() }
-                Button(loc.t("Insertar", "Insert")) { submit(values); dismiss() }
+                Button("Cancel") { dismiss() }
+                Button("Insert") { submit(values); dismiss() }
                     .buttonStyle(.borderedProminent)
                     .disabled(prompt.arguments.contains { $0.required && (values[$0.name] ?? "").isEmpty })
             }

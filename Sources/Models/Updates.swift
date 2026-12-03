@@ -154,7 +154,7 @@ final class UpdateChecker: ObservableObject {
             // the running app.
             guard let checksumsURL, Self.isTrustedReleaseAssetURL(checksumsURL) else {
                 try? FileManager.default.removeItem(at: dest)
-                installError = "La release no publica checksums; descarga descartada / release publishes no checksums; download discarded"
+                installError = "Release publishes no checksums; download discarded"
                 return
             }
             let checksumsData: Data?
@@ -177,7 +177,7 @@ final class UpdateChecker: ObservableObject {
                 // failed verification and could not be discarded stays on
                 // disk — security-relevant. The installError is the primary
                 // surface; the leftover is named by the discard attempt.
-                installError = "Verificación de integridad no disponible o fallida: descarga descartada / integrity verification unavailable or failed: download discarded"
+                installError = "Integrity verification unavailable or failed: download discarded"
                 do {
                     try FileManager.default.removeItem(at: dest)
                 } catch {
@@ -279,13 +279,13 @@ final class UpdateChecker: ObservableObject {
               let obj = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let entities = obj["system-entities"] as? [[String: Any]],
               let mount = entities.compactMap({ $0["mount-point"] as? String }).first else {
-            throw UpdateError(message: "No se pudo montar el DMG / could not mount the DMG")
+            throw UpdateError(message: "Could not mount the DMG")
         }
         defer { _ = try? run("/usr/bin/hdiutil", ["detach", mount, "-force"]) }
 
         let fm = FileManager.default
         guard let appName = try fm.contentsOfDirectory(atPath: mount).first(where: { $0.hasSuffix(".app") }) else {
-            throw UpdateError(message: "El DMG no contiene una app / the DMG contains no app")
+            throw UpdateError(message: "The DMG contains no app")
         }
         let source = mount + "/" + appName
         // KES-09: the mounted app must carry a valid code signature, and a
@@ -364,7 +364,7 @@ final class UpdateChecker: ObservableObject {
         do {
             try setAside()
         } catch {
-            throw UpdateError(message: "No se pudo apartar la app actual; la instalación se detuvo sin tocar nada / could not set the current app aside; the install stopped without touching anything")
+            throw UpdateError(message: "Could not set the current app aside; the install stopped without touching anything")
         }
         do {
             try copy()
@@ -372,7 +372,7 @@ final class UpdateChecker: ObservableObject {
             do {
                 try restore()
             } catch {
-                throw UpdateError(message: "La instalación falló y la restauración también: la app anterior quedó en \(asidePath); arrástrala de vuelta a /Applications / the install failed and so did the restore: the previous app is at \(asidePath); drag it back to /Applications")
+                throw UpdateError(message: "The install failed and so did the restore: the previous app is at \(asidePath); drag it back to /Applications")
             }
             throw error
         }
@@ -390,7 +390,7 @@ final class UpdateChecker: ObservableObject {
         guard let running = teamIdentifier(ofAppAt: Bundle.main.bundleURL.path),
               !running.isEmpty, running != "not set" else { return }
         guard teamIdentifier(ofAppAt: path) == running else {
-            throw UpdateError(message: "La firma del código no coincide con la app instalada / the code signature does not match the installed app")
+            throw UpdateError(message: "The code signature does not match the installed app")
         }
     }
 
@@ -601,18 +601,17 @@ final class UpdateChecker: ObservableObject {
 
     nonisolated static func relaunchOutcome(runError: Error?) -> RelaunchOutcome {
         guard let runError else { return .launched }
-        return .launchFailed(message: "La nueva versión está instalada pero no arrancó: ábrela desde /Applications (\(runError.localizedDescription)) / the new version is installed but did not launch: open it from /Applications")
+        return .launchFailed(message: "The new version is installed but did not launch: open it from /Applications (\(runError.localizedDescription))")
     }
 }
 
 /// Popup with the release notes covered by `fetchReleaseNotes`.
 struct ReleaseNotesPopover: View {
     @EnvironmentObject var updates: UpdateChecker
-    @EnvironmentObject var loc: Localizer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(loc.t("Notas de la versión", "Release notes"), systemImage: "doc.text")
+            Label("Release notes", systemImage: "doc.text")
                 .font(.headline)
             if updates.loadingNotes {
                 HStack {
@@ -629,7 +628,7 @@ struct ReleaseNotesPopover: View {
                                 HStack(spacing: 6) {
                                     Text("v\(note.version)").font(.subheadline.weight(.semibold))
                                     if note.version == AppInfo.version {
-                                        Text(loc.t("actual", "current"))
+                                        Text("current")
                                             .font(.caption2)
                                             .padding(.horizontal, 6).padding(.vertical, 1)
                                             .background(.quaternary, in: Capsule())
@@ -645,12 +644,12 @@ struct ReleaseNotesPopover: View {
                 }
                 .frame(maxHeight: 420)
             } else {
-                Text(loc.t("No se pudieron cargar las notas.", "Could not load the notes."))
+                Text("Could not load the notes.")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(minHeight: 60)
             }
             Divider()
-            Button(loc.t("Ver en GitHub", "View on GitHub")) {
+            Button("View on GitHub") {
                 let tag = updates.releaseNotes?.first.map { "v\($0.version)" } ?? "v\(AppInfo.version)"
                 NSWorkspace.shared.open(URL(string: "https://github.com/\(AppInfo.repositorySlug)/releases/tag/\(tag)")!)
             }

@@ -5,7 +5,6 @@
 import SwiftUI
 
 struct DynamicMoeOptimizationStatusView: View {
-    @EnvironmentObject private var loc: Localizer
 
     let running: Bool
     let status: DynamicMoeOptimizationState
@@ -15,7 +14,7 @@ struct DynamicMoeOptimizationStatusView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label {
-                Text(status.localized(using: loc))
+                Text(status.localized())
             } icon: {
                 Image(systemName: running ? "gearshape.2.fill" : "checkmark.circle.fill")
             }
@@ -23,17 +22,17 @@ struct DynamicMoeOptimizationStatusView: View {
             .foregroundStyle(running ? Color.appAccent : .green)
 
             if let profile {
-                LabeledContent(loc.t("Ruta seleccionada", "Selected route")) {
+                LabeledContent("Selected route") {
                     Text(profile.route == .direct
-                         ? loc.t("Directa · K%@", "Direct · K%@", "\(profile.slots)")
-                         : loc.t("Dividida · K%@ + ring%@", "Split · K%@ + ring%@", "\(profile.slots)", "\(profile.ringSlots)"))
+                         ? "Direct · K\(profile.slots)"
+                         : "Split · K\(profile.slots) + ring\(profile.ringSlots)")
                         .monospacedDigit()
                 }
-                LabeledContent(loc.t("Rendimiento", "Performance")) {
+                LabeledContent("Performance") {
                     Text("PP \(profile.promptTokensPerSecond, format: .number.precision(.fractionLength(1))) · TG \(profile.generationTokensPerSecond, format: .number.precision(.fractionLength(2))) t/s")
                         .monospacedDigit()
                 }
-                Label(loc.t("El perfil quedó activado para el chat.", "The profile is now active for chat."),
+                Label("The profile is now active for chat.",
                       systemImage: "text.bubble.fill")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -66,6 +65,6 @@ struct DynamicMoeOptimizationStatusView: View {
     }
 
     private func routeName(_ route: DynamicMoeExecutionRoute) -> String {
-        route == .direct ? loc.t("directa", "direct") : loc.t("dividida", "split")
+        route == .direct ? "direct" : "split"
     }
 }

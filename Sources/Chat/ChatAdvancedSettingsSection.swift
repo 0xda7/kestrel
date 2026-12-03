@@ -7,7 +7,6 @@ import SwiftUI
 struct ChatAdvancedSettingsSection: View {
     let destination: ChatSettingsDestination
 
-    @EnvironmentObject private var loc: Localizer
     @AppStorage(SettingsKeys.chatAutoCompact) private var autoCompact = true
     @AppStorage(SettingsKeys.smoothTyping) private var smoothTyping = true
     @AppStorage(SettingsKeys.agentToolsEnabled) private var agentToolsEnabled = false
@@ -79,9 +78,8 @@ struct ChatAdvancedSettingsSection: View {
             if destination == .general {
             SettingsRowGroup {
                 SettingsRow(icon: "arrow.down.right.and.arrow.up.left",
-                            title: loc.t("Autocompactar conversaciones largas", "Auto-compact long conversations"),
-                            help: loc.t("Cuando la conversación se acerca al límite de contexto, resume los mensajes viejos automáticamente para seguir respondiendo sin perder el hilo.",
-                                        "When the conversation nears the context limit, older messages are summarized automatically so it can keep answering without losing the thread.")) {
+                            title: "Auto-compact long conversations",
+                            help: "When the conversation nears the context limit, older messages are summarized automatically so it can keep answering without losing the thread.") {
                     SettingsToggle(isOn: $autoCompact)
                 }
                 parameterSlider("Compaction trigger", value: $compactionTrigger, range: 0.1...0.95,
@@ -97,15 +95,13 @@ struct ChatAdvancedSettingsSection: View {
                 integerStepper("Keep last N messages", value: $compactionMinTailMessages, range: 1...50,
                                help: "Auto-compaction never summarizes away this many newest messages, so the recent exchange always stays verbatim.")
                 SettingsRow(icon: "text.cursor",
-                            title: loc.t("Animación de escritura fluida", "Smooth typing animation"),
-                            help: loc.t("Anima la aparición del texto token a token. Desactívalo si prefieres que el texto aparezca de golpe o notas parpadeo.",
-                                        "Animates the text appearing token by token. Turn it off if you prefer text to appear at once or notice flicker.")) {
+                            title: "Smooth typing animation",
+                            help: "Animates the text appearing token by token. Turn it off if you prefer text to appear at once or notice flicker.") {
                     SettingsToggle(isOn: $smoothTyping)
                 }
                 SettingsRow(icon: "textformat.size",
-                            title: loc.t("Tamaño del texto del chat", "Chat text size"),
-                            help: loc.t("Tamaño de los mensajes y del campo de escritura, sin tocar el resto de la interfaz. También con ⌘+ y ⌘− desde el chat, y ⌘0 para volver al 100%.",
-                                        "Size of the messages and the input field, leaving the rest of the interface alone. Also ⌘+ and ⌘− from the chat, and ⌘0 to go back to 100%.")) {
+                            title: "Chat text size",
+                            help: "Size of the messages and the input field, leaving the rest of the interface alone. Also ⌘+ and ⌘− from the chat, and ⌘0 to go back to 100%.") {
                     HStack(spacing: 12) {
                         Slider(value: $chatFontScale, in: ChatFont.range, step: ChatFont.step)
                             .frame(width: 180)
@@ -116,11 +112,10 @@ struct ChatAdvancedSettingsSection: View {
                     .frame(width: Self.controlColumn, alignment: .trailing)
                 }
                 SettingsRow(icon: "clock.arrow.circlepath",
-                            title: loc.t("Historial", "History"),
-                            help: loc.t("No se puede deshacer. Exporta antes desde el menú junto al buscador de chats si quieres una copia.",
-                                        "This cannot be undone. Export first from the menu next to the chat search box if you want a copy.")) {
+                            title: "History",
+                            help: "This cannot be undone. Export first from the menu next to the chat search box if you want a copy.") {
                     Button(role: .destructive) { confirmDeleteAll = true } label: {
-                        Label(loc.t("Borrar todas…", "Delete all…"), systemImage: "trash")
+                        Label("Delete all…", systemImage: "trash")
                     }
                     .glassButton()
                     .tint(.red)
@@ -129,18 +124,16 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .general {
-                ChatSettingsGroup(title: loc.t("Prompt de sistema global", "Global system prompt")) {
+                ChatSettingsGroup(title: "Global system prompt") {
                 VStack(alignment: .leading, spacing: 8) {
-                    TextField(loc.t("Instrucciones permanentes para el modelo…",
-                                    "Permanent instructions for the model…"),
+                    TextField("Permanent instructions for the model…",
                               text: $systemPrompt, axis: .vertical)
                         .font(.system(.body, design: .monospaced))
                         .lineLimit(5...10)
                         .textFieldStyle(.plain)
                         .padding(8)
                         .workspaceFieldSurface()
-                    Text(loc.t("Se usa cuando la conversación y el proyecto no tienen un prompt propio.",
-                               "Used when neither the conversation nor its project has its own prompt."))
+                    Text("Used when neither the conversation nor its project has its own prompt.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 14)
@@ -150,43 +143,35 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .sampling {
-                ChatSettingsGroup(title: loc.t("Muestreo", "Sampling")) {
+                ChatSettingsGroup(title: "Sampling") {
                 VStack(alignment: .leading, spacing: 12) {
                     parameterSlider("Top P", value: $topP, range: 0...1,
-                                    help: loc.t("Núcleo de probabilidad: solo considera los tokens más probables cuya suma llega a P. 1.0 lo desactiva; bajarlo recorta la cola improbable.",
-                                                "Nucleus sampling: only the most likely tokens whose probabilities sum to P are considered. 1.0 disables it; lower trims the unlikely tail."))
+                                    help: "Nucleus sampling: only the most likely tokens whose probabilities sum to P are considered. 1.0 disables it; lower trims the unlikely tail.")
                     parameterSlider("Min P", value: $minP, range: 0...1,
-                                    help: loc.t("Descarta los tokens cuya probabilidad sea menor que esta fracción de la del token más probable. Alternativa más estable a Top P.",
-                                                "Drops tokens whose probability is below this fraction of the top token's. A steadier alternative to Top P."))
+                                    help: "Drops tokens whose probability is below this fraction of the top token's. A steadier alternative to Top P.")
                     parameterSlider("Typical P", value: $typicalP, range: 0...1,
-                                    help: loc.t("Muestreo típico: mantiene los tokens con información cercana a la media, recortando los demasiado predecibles o demasiado raros. 1.0 lo desactiva.",
-                                                "Typical sampling: keeps tokens with information near the average, trimming the too-predictable and too-rare. 1.0 disables it."))
+                                    help: "Typical sampling: keeps tokens with information near the average, trimming the too-predictable and too-rare. 1.0 disables it.")
                     integerStepper("Top K", value: $topK, range: 0...200,
-                                   help: loc.t("Limita la elección a los K tokens más probables en cada paso. 0 lo desactiva.",
-                                               "Limits the choice to the K most likely tokens at each step. 0 disables it."))
-                    numberField(loc.t("Semilla", "Seed"), value: $seed,
-                                help: loc.t("Semilla del generador aleatorio. -1 usa una distinta cada vez; fija un número para respuestas reproducibles con los mismos parámetros.",
-                                            "Random seed. -1 picks a new one each time; set a number for reproducible answers with the same parameters."))
+                                   help: "Limits the choice to the K most likely tokens at each step. 0 disables it.")
+                    numberField("Seed", value: $seed,
+                                help: "Random seed. -1 picks a new one each time; set a number for reproducible answers with the same parameters.")
                     SettingsRow(icon: "list.number",
-                                title: loc.t("Orden de muestreo", "Sampler order"),
-                                help: loc.t("Orden en que se aplican los muestreadores, separados por ';'. Déjalo vacío para el orden por defecto del motor.",
-                                            "Order the samplers are applied in, separated by ';'. Leave empty for the engine's default order.")) {
+                                title: "Sampler order",
+                                help: "Order the samplers are applied in, separated by ';'. Leave empty for the engine's default order.") {
                         DeferredSettingsTextField("", text: $samplers,
                                                   prompt: "top_k;typ_p;top_p;min_p;temperature",
                                                   width: Self.controlColumn)
                     }
                     SettingsRow(icon: "octagon.stop",
-                                title: loc.t("Secuencias de parada", "Stop sequences"),
-                                help: loc.t("Textos que cortan la respuesta al aparecer, separados por comas o líneas. Vacío = ninguno. Se envía como 'stop' (OpenAI/motor) y 'stop_sequences' (Anthropic).",
-                                            "Texts that end the reply when they appear, comma- or newline-separated. Empty = none. Sent as 'stop' (OpenAI/engine) and 'stop_sequences' (Anthropic).")) {
+                                title: "Stop sequences",
+                                help: "Texts that end the reply when they appear, comma- or newline-separated. Empty = none. Sent as 'stop' (OpenAI/engine) and 'stop_sequences' (Anthropic).") {
                         DeferredSettingsTextField("", text: $stopSequences,
                                                   prompt: "\"###\", \"User:\", \"END\"",
                                                   width: Self.controlColumn)
                     }
                     SettingsRow(icon: "cpu",
-                                title: loc.t("Muestreo en backend", "Backend sampling"),
-                                help: loc.t("Ejecuta el muestreo en la GPU en vez de la CPU. Puede ser más rápido, pero no todos los muestreadores (XTC, DRY) están soportados en backend.",
-                                       "Runs sampling on the GPU instead of the CPU. Can be faster, but not every sampler (XTC, DRY) is supported on the backend.")) {
+                                title: "Backend sampling",
+                                help: "Runs sampling on the GPU instead of the CPU. Can be faster, but not every sampler (XTC, DRY) is supported on the backend.") {
                         SettingsToggle(isOn: $backendSampling)
                     }
                 }
@@ -194,40 +179,32 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .sampling {
-                ChatSettingsGroup(title: loc.t("Penalizaciones", "Penalties")) {
+                ChatSettingsGroup(title: "Penalties") {
                 VStack(alignment: .leading, spacing: 12) {
-                    parameterSlider(loc.t("Repetición", "Repeat"), value: $repeatPenalty, range: 0.5...2,
-                                    help: loc.t("Penaliza repetir tokens ya usados. 1.0 lo desactiva; por encima reduce la repetición, demasiado alto degrada la coherencia.",
-                                                "Penalizes repeating tokens already used. 1.0 disables it; above that reduces repetition, too high hurts coherence."))
-                    parameterSlider(loc.t("Presencia", "Presence"), value: $presencePenalty, range: -2...2,
-                                    help: loc.t("Penaliza un token por haber aparecido ya, sin importar cuántas veces. Positivo fomenta temas nuevos; negativo los repite.",
-                                                "Penalizes a token for having appeared at all, regardless of count. Positive encourages new topics; negative repeats them."))
-                    parameterSlider(loc.t("Frecuencia", "Frequency"), value: $frequencyPenalty, range: -2...2,
-                                    help: loc.t("Penaliza un token en proporción a cuántas veces ya apareció. Positivo reduce muletillas; negativo las favorece.",
-                                                "Penalizes a token in proportion to how many times it already appeared. Positive reduces filler; negative favors it."))
-                    integerStepper(loc.t("Ventana de repetición", "Repeat window"),
+                    parameterSlider("Repeat", value: $repeatPenalty, range: 0.5...2,
+                                    help: "Penalizes repeating tokens already used. 1.0 disables it; above that reduces repetition, too high hurts coherence.")
+                    parameterSlider("Presence", value: $presencePenalty, range: -2...2,
+                                    help: "Penalizes a token for having appeared at all, regardless of count. Positive encourages new topics; negative repeats them.")
+                    parameterSlider("Frequency", value: $frequencyPenalty, range: -2...2,
+                                    help: "Penalizes a token in proportion to how many times it already appeared. Positive reduces filler; negative favors it.")
+                    integerStepper("Repeat window",
                                    value: $repeatLastN, range: 0...4096, step: 16,
-                                   help: loc.t("Cuántos tokens recientes miran las penalizaciones de repetición. 0 lo desactiva.",
-                                               "How many recent tokens the repetition penalties look at. 0 disables it."))
+                                   help: "How many recent tokens the repetition penalties look at. 0 disables it.")
                 }
             }
             }
 
             if destination == .sampling {
-                ChatSettingsGroup(title: loc.t("Temperatura dinámica y XTC", "Dynamic temperature and XTC")) {
+                ChatSettingsGroup(title: "Dynamic temperature and XTC") {
                 VStack(alignment: .leading, spacing: 12) {
-                    parameterSlider(loc.t("Rango dinámico", "Dynamic range"), value: $dynatempRange, range: 0...2,
-                                    help: loc.t("Temperatura dinámica: varía la temperatura por token según la certeza del modelo. 0 la deja fija.",
-                                                "Dynamic temperature: varies temperature per token by the model's certainty. 0 keeps it fixed."))
-                    parameterSlider(loc.t("Exponente dinámico", "Dynamic exponent"), value: $dynatempExponent, range: 0.1...4,
-                                    help: loc.t("Curva de la temperatura dinámica: valores altos concentran el cambio en los pasos de mayor incertidumbre.",
-                                                "Dynamic temperature curve: higher values focus the change on the most uncertain steps."))
-                    parameterSlider(loc.t("Probabilidad XTC", "XTC probability"), value: $xtcProbability, range: 0...1,
-                                    help: loc.t("Probabilidad de aplicar XTC en cada paso, que elimina tokens de alta probabilidad para respuestas más creativas. 0 lo desactiva.",
-                                                "Chance of applying XTC at each step, which removes high-probability tokens for more creative output. 0 disables it."))
-                    parameterSlider(loc.t("Umbral XTC", "XTC threshold"), value: $xtcThreshold, range: 0...1,
-                                    help: loc.t("Umbral mínimo de probabilidad para que XTC considere quitar un token. Solo actúa con Probabilidad XTC > 0.",
-                                                "Minimum probability threshold for XTC to consider removing a token. Only active when XTC probability > 0."))
+                    parameterSlider("Dynamic range", value: $dynatempRange, range: 0...2,
+                                    help: "Dynamic temperature: varies temperature per token by the model's certainty. 0 keeps it fixed.")
+                    parameterSlider("Dynamic exponent", value: $dynatempExponent, range: 0.1...4,
+                                    help: "Dynamic temperature curve: higher values focus the change on the most uncertain steps.")
+                    parameterSlider("XTC probability", value: $xtcProbability, range: 0...1,
+                                    help: "Chance of applying XTC at each step, which removes high-probability tokens for more creative output. 0 disables it.")
+                    parameterSlider("XTC threshold", value: $xtcThreshold, range: 0...1,
+                                    help: "Minimum probability threshold for XTC to consider removing a token. Only active when XTC probability > 0.")
                 }
             }
             }
@@ -235,20 +212,16 @@ struct ChatAdvancedSettingsSection: View {
             if destination == .sampling {
                 ChatSettingsGroup(title: "DRY") {
                 VStack(alignment: .leading, spacing: 12) {
-                    parameterSlider(loc.t("Multiplicador", "Multiplier"), value: $dryMultiplier, range: 0...2,
-                                    help: loc.t("Fuerza de la penalización DRY, que corta la repetición de secuencias enteras. 0 lo desactiva.",
-                                                "Strength of the DRY penalty, which breaks repetition of whole sequences. 0 disables it."))
-                    parameterSlider(loc.t("Base", "Base"), value: $dryBase, range: 1...3,
-                                    help: loc.t("Base del crecimiento exponencial de la penalización DRY según la longitud de la secuencia repetida.",
-                                                "Base of the DRY penalty's exponential growth with the length of the repeated sequence."))
-                    integerStepper(loc.t("Longitud permitida", "Allowed length"),
+                    parameterSlider("Multiplier", value: $dryMultiplier, range: 0...2,
+                                    help: "Strength of the DRY penalty, which breaks repetition of whole sequences. 0 disables it.")
+                    parameterSlider("Base", value: $dryBase, range: 1...3,
+                                    help: "Base of the DRY penalty's exponential growth with the length of the repeated sequence.")
+                    integerStepper("Allowed length",
                                    value: $dryAllowedLength, range: 0...32,
-                                   help: loc.t("Longitud de secuencia repetida que se tolera antes de que DRY empiece a penalizar.",
-                                               "Length of repeated sequence tolerated before DRY starts penalizing."))
-                    integerStepper(loc.t("Ventana", "Window"), value: $dryPenaltyLastN,
+                                   help: "Length of repeated sequence tolerated before DRY starts penalizing.")
+                    integerStepper("Window", value: $dryPenaltyLastN,
                                    range: 0...32768, step: 64,
-                                   help: loc.t("Cuántos tokens recientes examina DRY. 0 lo desactiva.",
-                                               "How many recent tokens DRY scans. 0 disables it."))
+                                   help: "How many recent tokens DRY scans. 0 disables it.")
                 }
             }
             }
@@ -258,21 +231,19 @@ struct ChatAdvancedSettingsSection: View {
                 // first row of the Agents tab so it frames the tool rows
                 // below it. Default classic — flipping the default is an
                 // operator-approved moment after the eval gate passes.
-                ChatSettingsGroup(title: loc.t("Motor de agente", "Agent engine")) {
+                ChatSettingsGroup(title: "Agent engine") {
                     SettingsRow(icon: "wand.and.stars",
-                                title: loc.t("Motor de agente", "Agent engine"),
-                                help: loc.t("Merlin es el nuevo kernel de agente para modelos pequeños; Clásico es el bucle antiguo. Con Merlin, usa «Ejecutar como tarea Merlin» en el menú contextual del chat para lanzar una tarea con el texto del compositor.",
-                                            "Merlin is the new small-model agent kernel; Classic is the legacy loop. With Merlin, use \"Run as Merlin task\" from the chat's context menu to launch a task with the composer text.")) {
+                                title: "Agent engine",
+                                help: "Merlin is the new small-model agent kernel; Classic is the legacy loop. With Merlin, use \"Run as Merlin task\" from the chat's context menu to launch a task with the composer text.") {
                         Picker("", selection: $agentEngineRaw) {
-                            Text(loc.t("Merlin", "Merlin")).tag(MerlinAgentEngine.merlin.rawValue)
-                            Text(loc.t("Clásico", "Classic")).tag(MerlinAgentEngine.classic.rawValue)
+                            Text("Merlin").tag(MerlinAgentEngine.merlin.rawValue)
+                            Text("Classic").tag(MerlinAgentEngine.classic.rawValue)
                         }
                         .pickerStyle(.segmented)
                         .frame(width: Self.controlColumn)
                         .labelsHidden()
                     }
-                    Text(loc.t("Merlin es el nuevo kernel de agente para modelos pequeños; Clásico es el bucle antiguo.",
-                               "Merlin is the new small-model agent kernel; Classic is the legacy loop."))
+                    Text("Merlin is the new small-model agent kernel; Classic is the legacy loop.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
@@ -281,23 +252,21 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .agents {
-                ChatSettingsGroup(title: loc.t("Herramientas", "Tools")) {
+                ChatSettingsGroup(title: "Tools") {
                 VStack(alignment: .leading, spacing: 12) {
                     SettingsRow(icon: "hammer",
-                                title: loc.t("Herramientas locales para agentes", "Local agent tools"),
-                                help: loc.t("Deja que el modelo lea o edite archivos y ejecute comandos mediante herramientas. Cada operación sensible pide permiso.",
-                                       "Lets the model read or edit files and run commands via tools. Every sensitive operation asks for permission.")) {
+                                title: "Local agent tools",
+                                help: "Lets the model read or edit files and run commands via tools. Every sensitive operation asks for permission.") {
                         SettingsToggle(isOn: $agentToolsEnabled)
                     }
                     if agentToolsEnabled {
                         VStack(alignment: .leading, spacing: 10) {
-                            Label(loc.t("Las herramientas pueden modificar archivos o ejecutar comandos; cada operación sensible solicita autorización.",
-                                        "Tools can modify files or run commands; every sensitive operation requests permission."),
+                            Label("Tools can modify files or run commands; every sensitive operation requests permission.",
                                   systemImage: "exclamationmark.shield.fill")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Button(loc.t("Revocar permisos permanentes", "Revoke persistent permissions"),
+                            Button("Revoke persistent permissions",
                                    systemImage: "lock.rotation", action: ChatToolsService.revokeAllPermissions)
                                 .glassButton()
                         }
@@ -305,21 +274,20 @@ struct ChatAdvancedSettingsSection: View {
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         SettingsRow(icon: "shippingbox",
-                                    title: loc.t("Aislar herramientas en", "Isolate tools in"),
-                                    help: loc.t("Ejecuta las herramientas fuera de tu Mac, en un contenedor o por SSH, para que no toquen tus archivos. Formatos: docker:imagen, podman:imagen, docker-container:id, ssh:destino. Vacío las ejecuta aquí mismo.",
-                                                "Runs the tools off your Mac, in a container or over SSH, so they cannot touch your files. Formats: docker:image, podman:image, docker-container:id, ssh:target. Empty runs them right here.")) {
+                                    title: "Isolate tools in",
+                                    help: "Runs the tools off your Mac, in a container or over SSH, so they cannot touch your files. Formats: docker:image, podman:image, docker-container:id, ssh:target. Empty runs them right here.") {
                             DeferredSettingsTextField("", text: $toolsRuntime,
                                                       prompt: "docker:alpine", width: 220)
                         }
                         if !toolsRuntime.isEmpty {
                             if let problem = ToolSupport.toolsRuntimeProblem(toolsRuntime) {
-                                Label(loc.t(problem.es, problem.en),
+                                Label(problem,
                                       systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption)
                                     .foregroundStyle(.orange)
                                     .fixedSize(horizontal: false, vertical: true)
                             } else {
-                                Label(loc.t("Se encontró el programa de aislamiento.", "Isolation program found."),
+                                Label("Isolation program found.",
                                       systemImage: "checkmark.circle.fill")
                                     .font(.caption)
                                     .foregroundStyle(.green)
@@ -327,13 +295,12 @@ struct ChatAdvancedSettingsSection: View {
                         }
                     }
                         SettingsRow(icon: "arrow.triangle.branch",
-                                    title: loc.t("Gramática de llamadas a herramientas", "Tool-call grammar"),
-                                    help: loc.t("Auto: la plantilla del modelo decide; la envoltura gramática solo se aplica a modelos sin sintaxis nativa de herramientas. Activada: fuerza la envoltura para modelos que necesitan la disciplina. Desactivada: confía en el canal nativo del modelo.",
-                                                "Auto: the model's template decides — the grammar envelope binds only for models without native tool-call syntax. On: force the envelope for models that need the discipline. Off: trust the model's native channel.")) {
+                                    title: "Tool-call grammar",
+                                    help: "Auto: the model's template decides — the grammar envelope binds only for models without native tool-call syntax. On: force the envelope for models that need the discipline. Off: trust the model's native channel.") {
                             Picker("", selection: $toolGrammarMode) {
-                                Text(loc.t("Auto", "Auto")).tag("auto")
-                                Text(loc.t("Sí", "On")).tag("on")
-                                Text(loc.t("No", "Off")).tag("off")
+                                Text("Auto").tag("auto")
+                                Text("On").tag("on")
+                                Text("Off").tag("off")
                             }
                             .pickerStyle(.segmented)
                             .frame(width: 200)
@@ -343,9 +310,8 @@ struct ChatAdvancedSettingsSection: View {
                     integerStepper("Tool result floor (characters)", value: $toolResultMinTokens, range: 0...20_000, step: 500,
                                    help: "Minimum room a tool result keeps even when the context window is nearly full, so the model still sees what its tool call returned.")
                     SettingsRow(icon: "curlybraces",
-                                title: loc.t("Sandbox JavaScript para agentes", "JavaScript sandbox for agents"),
-                                help: loc.t("Añade una herramienta que ejecuta JavaScript en un entorno aislado para cálculos o transformaciones de datos.",
-                                       "Adds a tool that runs JavaScript in a sandbox for calculations or data transforms.")) {
+                                title: "JavaScript sandbox for agents",
+                                help: "Adds a tool that runs JavaScript in a sandbox for calculations or data transforms.") {
                         SettingsToggle(isOn: $jsSandboxEnabled)
                     }
                     if jsSandboxEnabled {
@@ -356,15 +322,13 @@ struct ChatAdvancedSettingsSection: View {
                         integerStepper("Sandbox output cap (characters)", value: $jsSandboxMaxOutputCharacters, range: 1_000...100_000, step: 1_000,
                                        help: "Console output captured from the sandbox is truncated to this length.")
                     }
-                    integerStepper(loc.t("Turnos máximos del agente", "Maximum agent turns"),
+                    integerStepper("Maximum agent turns",
                                    value: $agenticMaxTurns, range: 1...100,
-                                   help: loc.t("Máximo de rondas herramienta→respuesta que el agente encadena en un turno antes de detenerse.",
-                                               "Maximum tool→response rounds the agent chains in one turn before stopping."))
+                                   help: "Maximum tool→response rounds the agent chains in one turn before stopping.")
                     if !blockedToolModels.isEmpty {
                         SettingsRow(icon: "hammer.slash",
-                                    title: loc.t("Modelos sin herramientas", "Models without tools"),
-                                    help: loc.t("Modelos que escribieron mal una llamada y el motor cortó la respuesta, así que dejaron de recibir herramientas. Quita uno de la lista para volver a ofrecérselas.",
-                                                "Models that wrote a call in the wrong shape, so the engine stopped the answer and they stopped receiving tools. Remove one to offer them again.")) {
+                                    title: "Models without tools",
+                                    help: "Models that wrote a call in the wrong shape, so the engine stopped the answer and they stopped receiving tools. Remove one to offer them again.") {
                             EmptyView()
                         }
                         VStack(alignment: .leading, spacing: 6) {
@@ -383,7 +347,7 @@ struct ChatAdvancedSettingsSection: View {
                                         Image(systemName: "arrow.uturn.backward")
                                     }
                                     .buttonStyle(.borderless)
-                                    .help(loc.t("Volver a ofrecerle herramientas", "Offer tools to it again"))
+                                    .help("Offer tools to it again")
                                 }
                             }
                         }
@@ -398,26 +362,23 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .agents {
-                ChatSettingsGroup(title: loc.t("Memoria", "Memory")) {
+                ChatSettingsGroup(title: "Memory") {
                     SettingsRow(icon: "brain.head.profile",
-                                title: loc.t("Memoria de la conversación", "Conversation memory"),
-                                help: loc.t("Da al modelo tres herramientas para gestionar su propio contexto: listar la conversación, archivar lo terminado y recuperarlo cuando vuelve a hacer falta. Desactívalo si usas un servidor de memoria externo y el modelo confunde los dos.",
-                                       "Gives the model three tools to manage its own context: list the conversation, archive what is finished and recall it when it matters again. Turn it off if you use an external memory server and the model confuses the two.")) {
+                                title: "Conversation memory",
+                                help: "Gives the model three tools to manage its own context: list the conversation, archive what is finished and recall it when it matters again. Turn it off if you use an external memory server and the model confuses the two.") {
                         SettingsToggle(isOn: $memoryToolsEnabled)
                     }
                     if memoryToolsEnabled {
                         SettingsRow(icon: "paperplane",
-                                    title: loc.t("Enviar lo archivado a", "Send archived turns to"),
-                                    help: loc.t("Cada vez que el modelo archiva turnos, se envían a esta dirección en JSON para que un índice externo los guarde. Vacío lo desactiva. Los envíos se guardan en disco y se reintentan, así que un receptor caído no pierde nada ni frena el chat.",
-                                                "Every time the model archives turns they are posted to this address as JSON, so an external index can keep them. Empty turns it off. Deliveries are stored on disk and retried, so a receiver that is down loses nothing and does not hold up the chat.")) {
+                                    title: "Send archived turns to",
+                                    help: "Every time the model archives turns they are posted to this address as JSON, so an external index can keep them. Empty turns it off. Deliveries are stored on disk and retried, so a receiver that is down loses nothing and does not hold up the chat.") {
                             DeferredSettingsTextField("", text: $archiveHookURL,
                                                       prompt: "https://127.0.0.1:8000/hook", width: 220)
                                 .autocorrectionDisabled()
                         }
                         SettingsRow(icon: "key",
-                                    title: loc.t("Token del receptor (opcional)", "Receiver token (optional)"),
-                                    help: loc.t("Se envía como Authorization: Bearer en cada entrega, para receptores que lo pidan.",
-                                                "Sent as Authorization: Bearer with each delivery, for receivers that ask for one.")) {
+                                    title: "Receiver token (optional)",
+                                    help: "Sent as Authorization: Bearer with each delivery, for receivers that ask for one.") {
                             DeferredSettingsTextField("", text: Binding(
                                 get: { MemoryArchiveHook.receiverToken() ?? "" },
                                 set: { MemoryArchiveHook.setReceiverToken($0) }), width: 220)
@@ -436,27 +397,24 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .general {
-                ChatSettingsGroup(title: loc.t("Adjuntos", "Attachments")) {
-                    integerStepper(loc.t("Texto pegado a archivo", "Paste text to file"),
+                ChatSettingsGroup(title: "Attachments") {
+                    integerStepper("Paste text to file",
                                    value: $pasteLongTextLength, range: 0...100_000, step: 500,
-                                   zeroLabel: loc.t("Desactivado", "Off"),
-                                   help: loc.t("Si pegas texto más largo que esto (en caracteres), se convierte en un adjunto en vez de llenar el cuadro de escritura. 0 lo desactiva.",
-                                               "If you paste text longer than this (in characters), it becomes an attachment instead of filling the input box. 0 disables it."))
-                    LabeledContent(loc.t("Tamaño máximo de imagen (MP)", "Maximum image size (MP)")) {
+                                   zeroLabel: "Off",
+                                   help: "If you paste text longer than this (in characters), it becomes an attachment instead of filling the input box. 0 disables it.")
+                    LabeledContent("Maximum image size (MP)") {
                         HStack(spacing: 8) {
                             DeferredNumberField("1", value: $maxImageMegapixels, width: 90)
                                 .onChange(of: maxImageMegapixels) { _, value in
                                     let clamped = min(4, max(0.25, value))
                                     if clamped != value { maxImageMegapixels = clamped }
                                 }
-                            InfoTip(text: loc.t("Reduce las imágenes adjuntas a este máximo de megapíxeles antes de enviarlas, para ahorrar tokens de visión (0.25–4).",
-                                                "Downsizes attached images to this megapixel maximum before sending, to save vision tokens (0.25–4)."))
+                            InfoTip(text: "Downsizes attached images to this megapixel maximum before sending, to save vision tokens (0.25–4).")
                         }
                     }
                     SettingsRow(icon: "doc.richtext",
-                                title: loc.t("PDF como imágenes para modelos con visión", "PDF as images for vision models"),
-                                help: loc.t("Envía cada página del PDF como imagen al modelo de visión en vez de extraer su texto. Útil para PDF escaneados o con diagramas.",
-                                       "Sends each PDF page as an image to the vision model instead of extracting its text. Useful for scanned or diagram-heavy PDFs.")) {
+                                title: "PDF as images for vision models",
+                                help: "Sends each PDF page as an image to the vision model instead of extracting its text. Useful for scanned or diagram-heavy PDFs.") {
                         SettingsToggle(isOn: $pdfAsImages)
                     }
                 }
@@ -464,10 +422,9 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .advanced {
-                ChatSettingsGroup(title: loc.t("Petición personalizada", "Custom request")) {
+                ChatSettingsGroup(title: "Custom request") {
                 VStack(alignment: .leading, spacing: 8) {
-                    TextField(loc.t("Objeto JSON para reemplazar parámetros…",
-                                    "JSON object that overrides parameters…"),
+                    TextField("JSON object that overrides parameters…",
                               text: $customJSON, axis: .vertical)
                         .font(.system(.body, design: .monospaced))
                         .lineLimit(5...10)
@@ -475,13 +432,11 @@ struct ChatAdvancedSettingsSection: View {
                         .padding(8)
                         .workspaceFieldSurface()
                     if customJSONInvalid {
-                        Label(loc.t("JSON inválido: debe ser un objeto {…}. No se enviará ningún turno hasta corregirlo.",
-                                    "Invalid JSON: it must be an object {…}. Turns are not sent until it is fixed."),
+                        Label("Invalid JSON: it must be an object {…}. Turns are not sent until it is fixed.",
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption).foregroundStyle(.orange)
                     } else {
-                        Text(loc.t("El JSON válido reemplaza los parámetros anteriores para cada petición.",
-                                   "Valid JSON overrides the parameters above for each request."))
+                        Text("Valid JSON overrides the parameters above for each request.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -492,24 +447,23 @@ struct ChatAdvancedSettingsSection: View {
             }
 
             if destination == .advanced {
-                Button(loc.t("Restaurar opciones avanzadas del chat", "Reset advanced chat settings"),
+                Button("Reset advanced chat settings",
                        systemImage: "arrow.counterclockwise", action: reset)
                     .buttonStyle(GlassPillButtonStyle())
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .confirmationDialog(
-            loc.t("¿Borrar todas las conversaciones?", "Delete all conversations?"),
+            "Delete all conversations?",
             isPresented: $confirmDeleteAll, titleVisibility: .visible
         ) {
-            Button(loc.t("Borrar todas", "Delete all"), role: .destructive) {
+            Button("Delete all", role: .destructive) {
                 // the chat window owns the store and can be closed while this one stays open
                 if let store = ChatStore.live { store.deleteAll() } else { ChatStore.eraseStoredConversations() }
             }
-            Button(loc.t("Cancelar", "Cancel"), role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(loc.t("No se puede deshacer. Tus proyectos y sus prompts se conservan.",
-                       "This cannot be undone. Your projects and their prompts are kept."))
+            Text("This cannot be undone. Your projects and their prompts are kept.")
         }
     }
 

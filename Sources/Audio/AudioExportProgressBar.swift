@@ -6,22 +6,20 @@ import SwiftUI
 
 struct AudioExportProgressBar: View {
     @ObservedObject var exporter: SubtitleVideoExporter
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         HStack(spacing: 10) {
-            Label(loc.t("Creando vídeo subtitulado…", "Creating captioned video…"),
+            Label("Creating captioned video…",
                   systemImage: "film.stack")
                 .font(.caption)
             ProgressView(value: exporter.progress)
             Text(exporter.progress, format: .percent.precision(.fractionLength(0)))
                 .font(.caption.monospacedDigit())
                 .frame(minWidth: 38, alignment: .trailing)
-            Button(loc.t("Cancelar exportación", "Cancel export"),
+            Button("Cancel export",
                    systemImage: "xmark", action: exporter.cancel)
                 .labelStyle(.iconOnly)
-                .help(loc.t("Cancela la creación del vídeo subtitulado.",
-                            "Cancels captioned video creation."))
+                .help("Cancels captioned video creation.")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

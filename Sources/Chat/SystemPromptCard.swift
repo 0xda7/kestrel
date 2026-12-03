@@ -7,16 +7,15 @@ import SwiftUI
 struct SystemPromptCard: View {
     let prompt: String
     let edit: () -> Void
-    @EnvironmentObject private var loc: Localizer
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Label(loc.t("Sistema", "System"), systemImage: "text.bubble.fill")
+                Label("System", systemImage: "text.bubble.fill")
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
-                Button(loc.t("Editar", "Edit"), systemImage: "pencil", action: edit)
+                Button("Edit", systemImage: "pencil", action: edit)
                     .labelStyle(.iconOnly).buttonStyle(.borderless)
             }
             Text(prompt)
@@ -24,8 +23,8 @@ struct SystemPromptCard: View {
                 .lineLimit(expanded ? nil : 4)
                 .textSelection(.enabled)
             if prompt.count > 240 {
-                Button(expanded ? loc.t("Mostrar menos", "Show less")
-                       : loc.t("Mostrar completo", "Show full")) { expanded.toggle() }
+                Button(expanded ? "Show less"
+                       : "Show full") { expanded.toggle() }
                     .buttonStyle(.link).font(.caption)
             }
         }

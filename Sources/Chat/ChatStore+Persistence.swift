@@ -206,27 +206,28 @@ extension ChatStore {
         return (head + "Conversation to summarize:" + omitted + "\n\n" + kept.joined(), firstKept)
     }
 
-    /// Bilingual notice for a request that cannot fit the engine's window.
+    /// Notice for a request that cannot fit the engine's window.
     nonisolated static func contextOverflowNotice(estimated: Int, window: Int) -> String {
         "This message doesn't fit the context window (≈\(estimated) tokens > \(window)). Summarize the history (\"Recover speed\"), archive turns with the memory tool, start a new chat, or raise the context size in Settings."
     }
 
-    /// Bilingual notice for an agent run paused because its tool-turn budget
+    /// Notice for an agent run paused because its tool-turn budget
     /// ran out (not a user stop). Names the continuation card's one-tap
     /// action so the pause reads as recoverable, not as the model going
     /// silent mid-mission.
     nonisolated static func turnBudgetExhaustedNotice(limit: Int) -> String {
-        "Misión en pausa: el agente agotó su presupuesto de \(limit) turnos de herramientas antes de terminar. Pulsa «Continuar» en la tarjeta para retomarla donde quedó, con un presupuesto nuevo y el historial intacto. / Mission paused: the agent used up its \(limit) tool-turn budget before finishing. Tap \"Continue\" on the card to pick up where it left off, with a fresh budget and the transcript intact."
+        "Mission paused: the agent used up its \(limit) tool-turn budget before finishing. Tap \"Continue\" on the card to pick up where it left off, with a fresh budget and the transcript intact."
     }
 
     /// True for UI-only turn-budget pause cards so they never re-enter LLM
     /// prompt history (otherwise resuming sends a trailing assistant prefill
-    /// instead of a user/tool continuation turn).
+    /// instead of a user/tool continuation turn). Also recognizes legacy
+    /// persisted bilingual pause cards containing "/ Mission paused:".
     nonisolated static func isAgentPauseNotice(_ message: ChatMessage) -> Bool {
         message.role == "assistant"
             && (message.toolCalls ?? []).isEmpty
-            && message.content.hasPrefix("Misión en pausa:")
-            && message.content.contains("Mission paused:")
+            && (message.content.hasPrefix("Mission paused:")
+                || message.content.contains("/ Mission paused:"))
     }
 
     nonisolated static func compactionCutoff(messages: [ChatMessage], alreadyCompacted: Int,
@@ -632,11 +633,9 @@ extension ChatStore {
         }
     }
 
-    func exportText(_ c: Conversation, _ loc: Localizer) -> String {
-        let user = loc.t("Tú", "You")
-        let assistant = loc.t("Asistente", "Assistant")
-        return c.messages.map { m in
-            let who = m.role == "user" ? user : assistant
+    func exportText(_ c: Conversation) -> String {
+        c.messages.map { m in
+            let who = m.role == "user" ? "You" : "Assistant"
             return "## \(who)\n\n\(m.role == "assistant" ? m.parts.body : m.content)"
         }.joined(separator: "\n\n---\n\n")
     }

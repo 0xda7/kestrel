@@ -318,7 +318,6 @@ enum PromptLibrary {
 /// and creating templates lives in the same sheet so the loop stays closed.
 /// Wave 2 adds llm-space's typed variables and A/B variants.
 struct PromptSpaceView: View {
-    @EnvironmentObject var loc: Localizer
     /// Receives the rendered prompt; the caller decides where it lands
     /// (currently the conversation's system prompt).
     let onApply: (String) -> Void
@@ -359,7 +358,7 @@ struct PromptSpaceView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(loc.t("Espacio de prompts", "Prompt Space"),
+                Label("Prompt Space",
                       systemImage: "text.badge.star")
                     .font(.headline)
                 Spacer()
@@ -367,7 +366,7 @@ struct PromptSpaceView: View {
                     isCreating = true
                     newDraft = PromptTemplate(name: "", body: "")
                 } label: {
-                    Label(loc.t("Nueva plantilla", "New template"),
+                    Label("New template",
                           systemImage: "plus")
                 }
             }
@@ -386,8 +385,7 @@ struct PromptSpaceView: View {
                                 .lineLimit(1)
                             if activeVariantKey(of: template)
                                 != PromptTemplate.defaultVariantKey {
-                                Text(loc.t("variante activa: %@",
-                                           "active variant: %@", template.activeVariant ?? ""))
+                                Text("active variant: \(template.activeVariant ?? "")")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -399,7 +397,7 @@ struct PromptSpaceView: View {
                                 PromptLibrary.save(templates)
                                 if selectedID == template.id { selectedID = nil }
                             } label: {
-                                Label(loc.t("Eliminar", "Delete"), systemImage: "trash")
+                                Label("Delete", systemImage: "trash")
                             }
                         }
                     }
@@ -408,7 +406,7 @@ struct PromptSpaceView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     if isCreating {
-                        TextField(loc.t("Nombre", "Name"), text: $newDraft.name)
+                        TextField("Name", text: $newDraft.name)
                             .textFieldStyle(.roundedBorder)
                         TextEditor(text: $newDraft.body)
                             .font(.body)
@@ -416,7 +414,7 @@ struct PromptSpaceView: View {
                             .overlay(RoundedRectangle(cornerRadius: 6)
                                 .strokeBorder(.quaternary))
                         HStack {
-                            Button(loc.t("Guardar plantilla", "Save template")) {
+                            Button("Save template") {
                                 guard !newDraft.name.trimmingCharacters(in: .whitespaces)
                                     .isEmpty else { return }
                                 templates.append(newDraft)
@@ -425,7 +423,7 @@ struct PromptSpaceView: View {
                                 isCreating = false
                             }
                             .disabled(newDraft.name.trimmingCharacters(in: .whitespaces).isEmpty)
-                            Button(loc.t("Cancelar", "Cancel"), role: .cancel) {
+                            Button("Cancel", role: .cancel) {
                                 isCreating = false
                             }
                         }
@@ -457,7 +455,7 @@ struct PromptSpaceView: View {
                             Button {
                                 PromptLibrary.save(templates)
                             } label: {
-                                Label(loc.t("Guardar cambios", "Save changes"),
+                                Label("Save changes",
                                       systemImage: "square.and.arrow.down")
                             }
                             Spacer()
@@ -468,21 +466,17 @@ struct PromptSpaceView: View {
                                 onApply(rendered)
                                 dismiss()
                             } label: {
-                                Label(loc.t("Aplicar como prompt del sistema",
-                                            "Apply as system prompt"),
+                                Label("Apply as system prompt",
                                       systemImage: "checkmark.circle.fill")
                             }
                             .keyboardShortcut(.defaultAction)
                             .buttonStyle(.borderedProminent)
                         }
-                        Text(loc.t(
-                            "Se aplica a este chat y sustituye su prompt de sistema actual.",
-                            "Applies to this chat and replaces its current system prompt."))
+                        Text("Applies to this chat and replaces its current system prompt.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text(loc.t("Selecciona una plantilla.",
-                                   "Select a template."))
+                        Text("Select a template.")
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity,
                                    alignment: .center)
@@ -515,11 +509,11 @@ struct PromptSpaceView: View {
     @ViewBuilder
     private func variantSwitcher(_ template: PromptTemplate) -> some View {
         HStack(spacing: 8) {
-            Text(loc.t("Variante", "Variant"))
+            Text("Variant")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Picker("", selection: variantBinding(template)) {
-                Text(loc.t("Principal (default)", "Main (default)"))
+                Text("Main (default)")
                     .tag(PromptTemplate.defaultVariantKey)
                 ForEach(variantKeys, id: \.self) { key in
                     Text(key).tag(key)
@@ -527,7 +521,7 @@ struct PromptSpaceView: View {
             }
             .labelsHidden()
             .frame(width: 170)
-            TextField(loc.t("Nueva variante", "New variant"), text: $newVariantName)
+            TextField("New variant", text: $newVariantName)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 110)
             Button {
@@ -536,15 +530,14 @@ struct PromptSpaceView: View {
                 Image(systemName: "plus")
             }
             .disabled(newVariantName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help(loc.t("Duplica el cuerpo actual como variante A/B.",
-                        "Duplicates the current body as an A/B variant."))
+            .help("Duplicates the current body as an A/B variant.")
             if activeVariantKey != PromptTemplate.defaultVariantKey {
                 Button(role: .destructive) {
                     deleteActiveVariant(template)
                 } label: {
                     Image(systemName: "trash")
                 }
-                .help(loc.t("Elimina la variante activa.", "Deletes the active variant."))
+                .help("Deletes the active variant.")
             }
         }
     }
@@ -601,7 +594,7 @@ struct PromptSpaceView: View {
     private func variableEditor(_ template: PromptTemplate) -> some View {
         if !selectedVariables.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(loc.t("Variables", "Variables"))
+                Text("Variables")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(selectedVariables, id: \.self) { name in
@@ -612,13 +605,13 @@ struct PromptSpaceView: View {
                                 .frame(width: 110, alignment: .leading)
                                 .foregroundStyle(.secondary)
                             Picker("", selection: typeBinding(name, template: template)) {
-                                Text(loc.t("Texto", "Text"))
+                                Text("Text")
                                     .tag(PromptVariableType.text)
-                                Text(loc.t("Fecha actual", "Current date"))
+                                Text("Current date")
                                     .tag(PromptVariableType.currentDate)
-                                Text(loc.t("Directorio de trabajo", "Working directory"))
+                                Text("Working directory")
                                     .tag(PromptVariableType.workingDirectory)
-                                Text(loc.t("Skills", "Skills"))
+                                Text("Skills")
                                     .tag(PromptVariableType.skills)
                             }
                             .labelsHidden()
@@ -683,8 +676,7 @@ struct PromptSpaceView: View {
             let list = SkillsDiscovery.markdownList(
                 maxSkills: PromptLibrary.skillsVariableMaxSkills)
             return list.isEmpty
-                ? loc.t("Sin skills detectadas: el marcador se mantiene visible.",
-                        "No skills found: the placeholder stays visible.")
+                ? "No skills found: the placeholder stays visible."
                 : list
         }
     }

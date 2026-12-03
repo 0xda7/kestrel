@@ -14,26 +14,24 @@ enum FailedTranscriptionDisposition {
     /// Returns the attachments with the failed chip's "transcribing…"
     /// placeholder swapped for the failure note. A chip the operator
     /// already removed stays removed.
-    static func settle(_ attachments: [ChatAttachment], attachmentID: UUID,
-                       loc: Localizer) -> [ChatAttachment] {
+    static func settle(_ attachments: [ChatAttachment], attachmentID: UUID) -> [ChatAttachment] {
         guard let idx = attachments.firstIndex(where: { $0.id == attachmentID }) else {
             return attachments
         }
         var out = attachments
-        out[idx].content = note(loc)
+        out[idx].content = note()
         return out
     }
 
     /// The note left where the transcript would have gone.
-    static func note(_ loc: Localizer) -> String {
-        loc.t("(no se pudo transcribir localmente)", "(couldn't transcribe it locally)")
+    static func note() -> String {
+        "(couldn't transcribe it locally)"
     }
 
     /// The typed error line naming the file, appended to any prior
     /// attachError exactly like the OCR branch joins its failures.
-    static func errorLine(naming name: String, after previous: String?,
-                          loc: Localizer) -> String {
+    static func errorLine(naming name: String, after previous: String?) -> String {
         (previous.map { $0 + "\n" } ?? "")
-            + loc.t("%@: falló la transcripción local", "%@: local transcription failed", name)
+            + "\(name): local transcription failed"
     }
 }

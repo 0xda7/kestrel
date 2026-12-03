@@ -17,7 +17,6 @@ struct VisionProjectorControl: View {
     var switchLeading: Bool = false
     var layout: Layout = .inline
     var loadEnabled: Binding<Bool>? = nil
-    @EnvironmentObject var loc: Localizer
     @State private var version = 0
 
     @ViewBuilder
@@ -28,7 +27,7 @@ struct VisionProjectorControl: View {
         let resolved = ServerSettings.mmprojPath(forModel: modelPath)
         let mismatch = resolved.map { ServerSettings.mmprojIncompatible(model: modelPath, projector: $0) } ?? false
         let current = resolved.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
-            ?? loc.t("automático", "automatic")
+            ?? "automatic"
         if layout == .settings {
             settingsRows(enabled: enabled, current: current, mismatch: mismatch)
         } else if layout == .detail {
@@ -41,15 +40,15 @@ struct VisionProjectorControl: View {
     private func detailRow(override: String?, current: String, mismatch: Bool) -> some View {
         let selected = override == "" ? "off" : (override == nil ? "auto" : "custom")
         var options: [KestrelDropdown<String>.Option] = [
-            .init(value: "auto", title: loc.t("Automático", "Automatic"), subtitle: current, systemImage: "wand.and.stars"),
-            .init(value: "off", title: loc.t("Solo texto", "Text only"), subtitle: loc.t("No cargar proyector", "Do not load a projector"), systemImage: "eye.slash")
+            .init(value: "auto", title: "Automatic", subtitle: current, systemImage: "wand.and.stars"),
+            .init(value: "off", title: "Text only", subtitle: "Do not load a projector", systemImage: "eye.slash")
         ]
         if let override, !override.isEmpty {
-            options.append(.init(value: "custom", title: loc.t("Proyector personalizado", "Custom projector"),
+            options.append(.init(value: "custom", title: "Custom projector",
                                  subtitle: URL(fileURLWithPath: override).lastPathComponent, systemImage: "doc"))
         }
-        options.append(.init(value: "choose", title: loc.t("Elegir archivo…", "Choose file…"),
-                             subtitle: loc.t("Selecciona un archivo mmproj GGUF", "Select an mmproj GGUF file"), systemImage: "folder"))
+        options.append(.init(value: "choose", title: "Choose file…",
+                             subtitle: "Select an mmproj GGUF file", systemImage: "folder"))
         return KestrelDropdown(selection: Binding(get: { selected }, set: { value in
             switch value {
             case "off": set("")
@@ -58,7 +57,7 @@ struct VisionProjectorControl: View {
             default: break
             }
         }), options: options,
-            placeholder: mismatch ? loc.t("Proyector incompatible", "Incompatible projector") : loc.t("Seleccionar visión", "Select vision"),
+            placeholder: mismatch ? "Incompatible projector" : "Select vision",
             width: 220, listWidth: 320)
     }
 
@@ -67,23 +66,22 @@ struct VisionProjectorControl: View {
             if switchLeading { toggle(enabled) }
             if enabled {
                 Menu {
-                    Button(loc.t("Elegir archivo…", "Choose file…")) { pick() }
-                    Button(loc.t("Automático", "Automatic")) { set(nil) }
+                    Button("Choose file…") { pick() }
+                    Button("Automatic") { set(nil) }
                 } label: {
                     HStack(spacing: 4) {
                         Text("mmproj:").foregroundStyle(.secondary)
                         Text(current).lineLimit(1).truncationMode(.middle)
                         if mismatch {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                                .help(loc.t("El proyector no coincide con la dimensión del modelo; la visión podría fallar.",
-                                            "The projector doesn't match the model's dimension; vision may fail."))
+                                .help("The projector doesn't match the model's dimension; vision may fail.")
                         }
                     }
                     .font(.caption)
                 }
                 .menuStyle(.button).glassButton().controlSize(.small).fixedSize()
             } else {
-                Text(loc.t("solo texto", "text-only")).font(.caption).foregroundStyle(.secondary)
+                Text("text-only").font(.caption).foregroundStyle(.secondary)
             }
             if !switchLeading { toggle(enabled) }
         }
@@ -91,21 +89,19 @@ struct VisionProjectorControl: View {
 
     private func settingsRows(enabled: Bool, current: String, mismatch: Bool) -> some View {
         Group {
-            Toggle(loc.t("Leer imágenes", "Read images"),
+            Toggle("Read images",
                    isOn: Binding(get: { enabled }, set: { set($0 ? nil : "") }))
-                .help(loc.t("Con la visión apagada el modelo responde solo a texto y no carga el proyector.",
-                            "With vision off the model answers text only and the projector is not loaded."))
+                .help("With vision off the model answers text only and the projector is not loaded.")
             if enabled {
-                LabeledContent(loc.t("Proyector", "Projector")) {
+                LabeledContent("Projector") {
                     Menu(current) {
-                        Button(loc.t("Automático", "Automatic")) { set(nil) }
-                        Button(loc.t("Elegir archivo…", "Choose file…")) { pick() }
+                        Button("Automatic") { set(nil) }
+                        Button("Choose file…") { pick() }
                     }
                     .fixedSize()
                 }
                 if mismatch {
-                    Label(loc.t("El proyector no coincide con la dimensión del modelo; la visión podría fallar.",
-                                "The projector doesn't match the model's dimension; vision may fail."),
+                    Label("The projector doesn't match the model's dimension; vision may fail.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -117,7 +113,7 @@ struct VisionProjectorControl: View {
     private func toggle(_ enabled: Bool) -> some View {
         Toggle("", isOn: Binding(get: { enabled }, set: { set($0 ? nil : "") }))
             .labelsHidden().toggleStyle(.switch).controlSize(.small)
-            .help(loc.t("Activar o desactivar la visión para este modelo", "Turn vision on or off for this model"))
+            .help("Turn vision on or off for this model")
     }
 
     private func set(_ value: String?) {

@@ -30,17 +30,17 @@ enum Section_: String, CaseIterable, Identifiable {
         case .about: return "info.circle"
         }
     }
-    func title(_ loc: Localizer) -> String {
+    var title: String {
         switch self {
-        case .dashboard: return loc.t("Inicio", "Home")
+        case .dashboard: return "Home"
         case .chat: return "Chat"
-        case .models: return loc.t("Modelos", "Models")
+        case .models: return "Models"
         case .benchmarks: return "Benchmarks"
-        case .docs: return loc.t("Documentación", "Docs")
-        case .logs: return loc.t("Registro", "Logs")
-        case .chatSettings: return loc.t("Ajustes del chat", "Chat Settings")
-        case .settings: return loc.t("Ajustes", "Settings")
-        case .about: return loc.t("Acerca de", "About")
+        case .docs: return "Docs"
+        case .logs: return "Logs"
+        case .chatSettings: return "Chat Settings"
+        case .settings: return "Settings"
+        case .about: return "About"
         }
     }
 }
@@ -50,7 +50,6 @@ let hardware = HardwareInfo.detect()
 /// The management window: hardware dashboard, models, benchmarks, docs and
 /// settings. The chat lives in its own (main) window.
 struct ControlPanelView: View {
-    @EnvironmentObject var loc: Localizer
     @EnvironmentObject var control: ControlPanelState
     @EnvironmentObject private var manager: ServerManager
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -68,7 +67,7 @@ struct ControlPanelView: View {
                         Button {
                             control.serverAnchor = nil
                         } label: {
-                            Label(loc.t("Volver a servidores", "Back to servers"), systemImage: "chevron.left")
+                            Label("Back to servers", systemImage: "chevron.left")
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 13, weight: .medium))
@@ -101,20 +100,20 @@ struct ControlPanelView: View {
     }
 
     private var selectedServerTitle: String {
-        selectedServer.map { manager.displayName(for: $0, loc: loc) }
-            ?? control.section.title(loc)
+        selectedServer.map { manager.displayName(for: $0) }
+            ?? control.section.title
     }
 
     private var subtitle: String {
-        if selectedServer != nil { return loc.t("Modelo y configuración de esta instancia.", "Model and settings for this instance.") }
+        if selectedServer != nil { return "Model and settings for this instance." }
         switch control.section {
-        case .dashboard, .chat: return loc.t("Tu equipo y tu IA, de un vistazo.", "Your machine and AI status at a glance.")
-        case .models: return loc.t("Encuentra, descarga y gestiona tus modelos locales.", "Discover, download and manage your local models.")
-        case .benchmarks: return loc.t("Mide el rendimiento de tu equipo.", "Measure performance on your hardware.")
-        case .settings, .chatSettings: return loc.t("Control completo sobre tu experiencia local.", "Fine-tune your local AI experience.")
-        case .logs: return loc.t("Actividad y diagnóstico de los motores.", "Engine activity and diagnostics.")
-        case .docs: return loc.t("Guías y referencia de Kestrel.", "Kestrel guides and reference.")
-        case .about: return loc.t("IA local, hecha para tu Mac.", "Local AI, built for your Mac.")
+        case .dashboard, .chat: return "Your machine and AI status at a glance."
+        case .models: return "Discover, download and manage your local models."
+        case .benchmarks: return "Measure performance on your hardware."
+        case .settings, .chatSettings: return "Fine-tune your local AI experience."
+        case .logs: return "Engine activity and diagnostics."
+        case .docs: return "Kestrel guides and reference."
+        case .about: return "Local AI, built for your Mac."
         }
     }
 
@@ -122,7 +121,6 @@ struct ControlPanelView: View {
 
 /// First-run guidance shown when no models are installed yet.
 struct OnboardingSheet: View {
-    @EnvironmentObject var loc: Localizer
     let onGoToModels: () -> Void
     let onDismiss: () -> Void
 
@@ -131,10 +129,9 @@ struct OnboardingSheet: View {
             HStack(spacing: 16) {
                 KestrelLogo(size: 58)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(loc.t("Bienvenido a Kestrel", "Welcome to Kestrel"))
+                    Text("Welcome to Kestrel")
                         .font(.system(size: 22, weight: .bold))
-                    Text(loc.t("Modelos de lenguaje en tu GPU, sin nube ni cuentas.",
-                               "Language models on your GPU, with no cloud or accounts."))
+                    Text("Language models on your GPU, with no cloud or accounts.")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
@@ -148,14 +145,11 @@ struct OnboardingSheet: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 step("1", icon: "arrow.down.circle",
-                     loc.t("Descarga un modelo del catálogo. Kestrel indica cuáles caben en tu equipo.",
-                           "Download a model from the catalog. Kestrel shows which ones fit your machine."))
+                     "Download a model from the catalog. Kestrel shows which ones fit your machine.")
                 step("2", icon: "slider.horizontal.3",
-                     loc.t("Pulsa «Usar» para configurar automáticamente sus parámetros.",
-                           "Press “Use” to configure its parameters automatically."))
+                     "Press “Use” to configure its parameters automatically.")
                 step("3", icon: "bubble.left.and.bubble.right",
-                     loc.t("Vuelve al Chat, inicia el servidor y comienza a escribir.",
-                           "Return to Chat, start the server, and begin typing."))
+                     "Return to Chat, start the server, and begin typing.")
             }
             .padding(20)
 
@@ -163,24 +157,22 @@ struct OnboardingSheet: View {
 
             HStack(spacing: 10) {
                 Button(action: onDismiss) {
-                    Label(loc.t("Explorar por mi cuenta", "Explore on my own"),
+                    Label("Explore on my own",
                           systemImage: "arrow.right")
                 }
                 .glassButton()
                 .controlSize(.large)
-                .help(loc.t("Cierra esta guía y continúa en el chat.",
-                            "Closes this guide and continues to Chat."))
+                .help("Closes this guide and continues to Chat.")
                 Spacer()
                 Button {
                     onGoToModels()
                 } label: {
-                    Label(loc.t("Elegir mi primer modelo", "Pick my first model"),
+                    Label("Pick my first model",
                           systemImage: "shippingbox")
                 }
                 .glassButton(prominent: true)
                 .controlSize(.large)
-                .help(loc.t("Abre el catálogo para elegir un modelo compatible.",
-                            "Opens the catalog to choose a compatible model."))
+                .help("Opens the catalog to choose a compatible model.")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
@@ -221,13 +213,12 @@ struct OnboardingSheet: View {
 struct ServerStatsToolbar: View {
     @EnvironmentObject var server: ServerController
     @EnvironmentObject var vram: VRAMMonitor
-    @EnvironmentObject var loc: Localizer
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
                 stat("Prompt", server.promptSpeed)
-                stat(loc.t("Generación", "Generation"), server.genSpeed)
+                stat("Generation", server.genSpeed)
                 Divider().frame(height: 18)
                 statusBadge
             }
@@ -245,8 +236,7 @@ struct ServerStatsToolbar: View {
             Text(value.map { String(format: "%.0f", $0) } ?? "—")
                 .font(.system(size: 12, design: .monospaced).weight(.semibold))
         }
-        .help(loc.t("%@: velocidad de la última petición en tokens por segundo.",
-                    "%@: last request speed in tokens per second.", label))
+        .help("\(label): last request speed in tokens per second.")
     }
 
     private var statusBadge: some View {
@@ -254,14 +244,14 @@ struct ServerStatsToolbar: View {
         // word is enough here and the detail belongs in the tooltip
         let (text, color): (String, Color) = {
             switch server.state {
-            case .stopped: return (loc.t("Detenido", "Stopped"), .secondary)
-            case .starting: return (loc.t("Cargando…", "Loading…"), .orange)
-            case .running: return (loc.t("Activo", "Running"), .green)
-            case .failed: return (loc.t("Error", "Error"), .red)
+            case .stopped: return ("Stopped", .secondary)
+            case .starting: return ("Loading…", .orange)
+            case .running: return ("Running", .green)
+            case .failed: return ("Error", .red)
             }
         }()
         var detail = text
-        if case .failed(let msg) = server.state { detail = loc.half(msg) }
+        if case .failed(let msg) = server.state { detail = msg }
         return HStack(spacing: 5) {
             if case .failed = server.state {
                 Image(systemName: "exclamationmark.triangle.fill")

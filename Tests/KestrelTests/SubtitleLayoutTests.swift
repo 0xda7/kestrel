@@ -11,9 +11,9 @@ final class SubtitleLayoutTests: CheckCase {
     /// The old exporter used a fixed box, so a long caption was clipped. The box
     /// has to grow with the text instead.
     func testLongCaptionGetsATallerBoxThanAShortOne() {
-        let short = SubtitleLayout.layout(text: "Hola.", style: .default, frame: frame)
+        let short = SubtitleLayout.layout(text: "Hello.", style: .default, frame: frame)
         let long = SubtitleLayout.layout(
-            text: String(repeating: "Una frase larga que tiene que partirse en varias líneas. ", count: 4),
+            text: String(repeating: "A long sentence that has to wrap across multiple lines. ", count: 4),
             style: .default, frame: frame)
         XCTAssertGreaterThan(long.box.height, short.box.height * 2)
     }
@@ -21,7 +21,7 @@ final class SubtitleLayoutTests: CheckCase {
     /// Nothing may be clipped: the text must fit inside its own box at every length.
     func testTextAlwaysFitsInsideItsBox() {
         for count in [1, 3, 8, 20, 60] {
-            let text = String(repeating: "palabra ", count: count * 3)
+            let text = String(repeating: "word ", count: count * 3)
             let l = SubtitleLayout.layout(text: text, style: .default, frame: frame)
             let inner = l.box.insetBy(dx: l.textInset, dy: l.textInset)
             let measured = l.attributed.boundingRect(
@@ -33,7 +33,7 @@ final class SubtitleLayoutTests: CheckCase {
     }
 
     func testVeryLongCaptionShrinksRatherThanOverflow() {
-        let text = String(repeating: "texto ", count: 400)
+        let text = String(repeating: "text ", count: 400)
         let l = SubtitleLayout.layout(text: text, style: .default, frame: frame)
         XCTAssertLessThan(l.pointSize, frame.height * SubtitleStyle.default.relativeSize)
         XCTAssertGreaterThanOrEqual(l.pointSize, frame.height * SubtitleStyle.default.minRelativeSize - 1)
@@ -45,8 +45,8 @@ final class SubtitleLayoutTests: CheckCase {
     func testPositionAndMarginAreHonoured() {
         var top = SubtitleStyle.default
         top.position = .top
-        let t = SubtitleLayout.layout(text: "Arriba", style: top, frame: frame)
-        let b = SubtitleLayout.layout(text: "Abajo", style: .default, frame: frame)
+        let t = SubtitleLayout.layout(text: "Top", style: top, frame: frame)
+        let b = SubtitleLayout.layout(text: "Bottom", style: .default, frame: frame)
         XCTAssertGreaterThan(t.box.minY, b.box.minY)
         XCTAssertEqual(b.box.minY, frame.height * SubtitleStyle.default.margin, accuracy: 0.5)
     }
@@ -69,7 +69,7 @@ extension SubtitleLayoutTests {
     }
 
     private func assertSliderResponds(on portrait: CGSize) {
-        let caption = "Y entonces le dije que no podíamos seguir así, que llevábamos meses dando vueltas al mismo asunto."
+        let caption = "And then I told them we couldn't keep going like this, spinning around the same issue for months."
         var previous = 0.0
         for milli in stride(from: 20, through: 60, by: 5) {
             var style = SubtitleStyle.default

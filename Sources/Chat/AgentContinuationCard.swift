@@ -10,20 +10,16 @@ struct AgentContinuationCard: View {
     var turnsUsed: Int?
     var turnLimit: Int?
     var toolsExecuted: Int?
-    @EnvironmentObject private var loc: Localizer
 
     private var summary: String? {
         guard let turnsUsed else { return nil }
         let tools = toolsExecuted ?? 0
-        return loc.t(
-            "Ha usado \(turnsUsed) turnos y \(tools) herramientas.",
-            "It used \(turnsUsed) turns and \(tools) tools.")
+        return "It used \(turnsUsed) turns and \(tools) tools."
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(loc.t("El agente alcanzó el límite de \(turnLimit ?? turnsUsed ?? 0) turnos. ¿Continuar?",
-                        "The agent reached its \(turnLimit ?? turnsUsed ?? 0)-turn limit. Continue?"),
+            Label("The agent reached its \(turnLimit ?? turnsUsed ?? 0)-turn limit. Continue?",
                   systemImage: "arrow.clockwise.circle")
                 .font(.callout)
             if let summary {
@@ -32,10 +28,10 @@ struct AgentContinuationCard: View {
                     .foregroundStyle(.secondary)
             }
             HStack {
-                Button(loc.t("Continuar", "Continue"), systemImage: "play.fill",
+                Button("Continue", systemImage: "play.fill",
                        action: continueAction)
                     .buttonStyle(.borderedProminent)
-                Button(loc.t("Detener", "Stop"), systemImage: "stop.fill",
+                Button("Stop", systemImage: "stop.fill",
                        role: .destructive, action: stopAction)
                     .glassButton()
             }

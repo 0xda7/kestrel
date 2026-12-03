@@ -8,7 +8,6 @@ import SwiftUI
 /// invalidating does not rebuild it.
 struct BenchmarkComparisonCard: View, Equatable {
     let history: [BenchResult]
-    @EnvironmentObject private var loc: Localizer
     @State private var runA: UUID?
     @State private var runB: UUID?
 
@@ -26,15 +25,14 @@ struct BenchmarkComparisonCard: View, Equatable {
 
     var body: some View {
         if history.count < 2 {
-            Card(title: loc.t("Comparación", "Comparison"), icon: "arrow.left.arrow.right") {
-                ContentUnavailableView(loc.t("Se necesitan dos resultados", "Two results are required"),
+            Card(title: "Comparison", icon: "arrow.left.arrow.right") {
+                ContentUnavailableView("Two results are required",
                                        systemImage: "chart.bar.xaxis",
-                                       description: Text(loc.t("Ejecuta otro benchmark para comparar.",
-                                                               "Run another benchmark to compare.")))
+                                       description: Text("Run another benchmark to compare."))
                     .frame(height: 150)
             }
         } else if let first, let second {
-            Card(title: loc.t("Comparar ejecuciones", "Compare runs"), icon: "arrow.left.arrow.right") {
+            Card(title: "Compare runs", icon: "arrow.left.arrow.right") {
                 VStack(spacing: 16) {
                     let options = history.map { result in
                         KestrelDropdown<UUID?>.Option(value: result.id,
@@ -42,15 +40,15 @@ struct BenchmarkComparisonCard: View, Equatable {
                                                    subtitle: result.date.formatted(date: .abbreviated, time: .shortened))
                     }
                     HStack(spacing: 12) {
-                        ComparisonRunPicker(title: loc.t("Ejecución A", "Run A"), selection: $runA, options: options)
+                        ComparisonRunPicker(title: "Run A", selection: $runA, options: options)
                         Image(systemName: "arrow.left.arrow.right")
                             .foregroundStyle(.secondary).accessibilityHidden(true)
-                        ComparisonRunPicker(title: loc.t("Ejecución B", "Run B"), selection: $runB, options: options)
+                        ComparisonRunPicker(title: "Run B", selection: $runB, options: options)
                     }
                     HStack(spacing: 12) {
                         ComparisonMetric(title: "Prompt", first: first.pp, second: second.pp,
                                          color: Color.chartSecondary)
-                        ComparisonMetric(title: loc.t("Generación", "Generation"),
+                        ComparisonMetric(title: "Generation",
                                          first: first.tg, second: second.tg, color: Color.appAccent)
                     }
                     HStack(alignment: .top, spacing: 12) {
@@ -74,14 +72,13 @@ private struct ComparisonRunPicker: View {
     let title: String
     @Binding var selection: UUID?
     let options: [KestrelDropdown<UUID?>.Option]
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title.uppercased()).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
             // Not a Picker: a native pop-up is as wide as its longest item, and this one lists the whole history.
             KestrelDropdown(selection: $selection, options: options, width: nil, listWidth: 420)
-                .help(loc.t("Elige la ejecución a comparar", "Choose the run to compare"))
+                .help("Choose the run to compare")
         }
         .frame(maxWidth: .infinity)
     }
@@ -124,7 +121,6 @@ private struct ComparisonMetric: View {
 private struct ComparisonRunDetails: View {
     let result: BenchResult
     let label: String
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         HStack(spacing: 10) {
@@ -136,7 +132,7 @@ private struct ComparisonRunDetails: View {
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            Text(result.gpu ?? loc.t("GPU predeterminada", "Default GPU"))
+            Text(result.gpu ?? "Default GPU")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(10).frame(maxWidth: .infinity)

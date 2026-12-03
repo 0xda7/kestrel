@@ -9,7 +9,6 @@ import Charts
 
 struct EstimateLine: View {
     let est: MemoryEstimate
-    @EnvironmentObject var loc: Localizer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -30,10 +29,10 @@ struct EstimateLine: View {
     private var badge: some View {
         let (text, color): (String, Color) = {
             switch est.level {
-            case .ideal: return (loc.t("GPU completa", "Full GPU"), .green)
-            case .good: return (loc.t("Híbrido GPU+CPU", "GPU+CPU hybrid"), .blue)
-            case .slow: return (loc.t("Lento", "Slow"), .orange)
-            case .no: return (loc.t("No cabe", "Won't fit"), .red)
+            case .ideal: return ("Full GPU", .green)
+            case .good: return ("GPU+CPU hybrid", .blue)
+            case .slow: return ("Slow", .orange)
+            case .no: return ("Won't fit", .red)
             }
         }()
         return Text(text)
@@ -50,7 +49,6 @@ struct EstimateLine: View {
 struct UseModelButton: View {
     let path: String
     let modelName: String
-    @EnvironmentObject var loc: Localizer
     @EnvironmentObject var models: ModelStore
     @EnvironmentObject var server: ServerController
     @AppStorage(SettingsKeys.modelPath) private var modelPath = ""
@@ -58,7 +56,7 @@ struct UseModelButton: View {
     @State private var confirmRestart = false
 
     var body: some View {
-        Button(loc.t("Usar", "Use")) {
+        Button("Use") {
             if server.state == .running || server.state == .starting {
                 confirmRestart = true
             } else {
@@ -66,17 +64,16 @@ struct UseModelButton: View {
             }
         }
         .glassButton(prominent: true)
-        .help(loc.t("Usa este modelo en el servidor principal; si está corriendo, pedirá confirmación para reiniciarlo.",
-                    "Use this model on the main server; if it's running, you'll be asked to confirm a restart."))
-        .alert(loc.t("¿Reiniciar el servidor principal?", "Restart the main server?"),
+        .help("Use this model on the main server; if it's running, you'll be asked to confirm a restart.")
+        .alert("Restart the main server?",
                isPresented: $confirmRestart) {
-            Button(loc.t("Reiniciar", "Restart")) {
+            Button("Restart") {
                 apply()
                 server.restart(.fromDefaults())
             }
-            Button(loc.t("Cancelar", "Cancel"), role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(loc.t("El servidor principal se reiniciará para usar «%@».", "The main server will restart to use “%@”.", "\(modelName)"))
+            Text("The main server will restart to use “\(modelName)”.")
         }
     }
 
@@ -109,20 +106,20 @@ private enum GPUPickerLayout {
     }
 
     /// Linked cards first, each bridge as its own block, then the loose ones.
-    static func sections(_ gpus: [GPUDevice], loc: Localizer) -> [GPUPickerSection] {
+    static func sections(_ gpus: [GPUDevice]) -> [GPUPickerSection] {
         let colors = colors(gpus)
         let linked = GPUPeerTopology.groups(of: gpus).map { group -> GPUPickerSection in
             let members = gpus.filter { group.indices.contains($0.index) }
             let gb = members.reduce(0) { $0 + $1.vramGB }
             let id = members.first?.peerGroupID ?? 0
             return GPUPickerSection(id: id,
-                                    title: loc.t("Fabric %@ · %@ GB", "Fabric %@ · %@ GB", group.label, "\(gb)"),
+                                    title: "Fabric \(group.label) · \(gb) GB",
                                     color: colors[id], gpus: members)
         }
         let loose = gpus.filter { colors[$0.peerGroupID] == nil }
         guard !loose.isEmpty else { return linked }
         return linked + [GPUPickerSection(id: 0,
-                                          title: linked.isEmpty ? nil : loc.t("Sin enlace", "No link"),
+                                          title: linked.isEmpty ? nil : "No link",
                                           color: nil, gpus: loose)]
     }
 }
@@ -189,7 +186,6 @@ private struct GPUPickerPanel: View {
     let onSelect: ([Int]) -> Void
     let onToggle: (Int) -> Void
 
-    @EnvironmentObject var loc: Localizer
 
     private var splitEligible: [GPUDevice] { gpus.filter { !$0.isIntegrated } }
 
@@ -233,13 +229,13 @@ private struct GPUPickerPanel: View {
         HStack(spacing: 6) {
             GPUPickerChip(title: defaultTitle, color: nil, action: onDefault)
             if splitEligible.count > 1 {
-                if defaultTitle != loc.t("Todas", "All") {
-                    GPUPickerChip(title: loc.t("Todas", "All"), color: nil) {
+                if defaultTitle != "All" {
+                    GPUPickerChip(title: "All", color: nil) {
                         onSelect(splitEligible.map(\.index))
                     }
                 }
                 ForEach(sections.filter { $0.color != nil }) { section in
-                    GPUPickerChip(title: loc.t("Fabric %@", "Fabric %@", letter(section)),
+                    GPUPickerChip(title: "Fabric \(letter(section))",
                                   color: section.color) { onSelect(section.gpus.map(\.index)) }
                 }
             }
@@ -259,7 +255,7 @@ private struct GPUPickerPanel: View {
             Image(systemName: chosen.count >= 2 ? "square.split.2x1" : "cpu")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             Text(chosen.count >= 2
-                    ? loc.t("%@ GPUs · %@ GB de reparto", "%@ GPUs · %@ GB split", "\(chosen.count)", "\(gb)")
+                    ? "\(chosen.count) GPUs · \(gb) GB split"
                     : (chosen.first.map { "\($0.name) · \($0.vramGB) GB" } ?? defaultTitle))
                 .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
@@ -281,7 +277,6 @@ struct GPUMultiPicker: View {
     let onSelect: ([Int]) -> Void
     let onToggle: (Int) -> Void
 
-    @EnvironmentObject var loc: Localizer
     @State private var open = false
 
     var body: some View {
@@ -306,7 +301,7 @@ struct GPUMultiPicker: View {
         .help(help)
         .popover(isPresented: $open, arrowEdge: .bottom) {
             let gpus = hardware.gpus
-            GPUPickerPanel(gpus: gpus, sections: GPUPickerLayout.sections(gpus, loc: loc),
+            GPUPickerPanel(gpus: gpus, sections: GPUPickerLayout.sections(gpus),
                            selection: selection,
                            defaultTitle: defaultTitle, onDefault: onDefault,
                            onSelect: onSelect, onToggle: onToggle)
@@ -319,7 +314,6 @@ struct GPUMultiPicker: View {
 struct GPUSelectionMenu: View {
     @Binding var gpuIndex: Int
     @Binding var gpuList: [Int]
-    @EnvironmentObject var loc: Localizer
 
     private var selection: Set<Int> {
         gpuList.count >= 2 ? Set(gpuList) : (gpuIndex >= 0 ? [gpuIndex] : [])
@@ -327,18 +321,17 @@ struct GPUSelectionMenu: View {
 
     var body: some View {
         GPUMultiPicker(label: label, selection: selection,
-                       defaultTitle: loc.t("Predeterminada", "Default"),
-                       help: loc.t("GPU(s) que usa este servidor: una fija esa GPU; varias reparten las capas del modelo entre ellas (experimental); ninguna deja elegir a macOS. Los atajos eligen todas de golpe o un enlace Infinity Fabric entero.",
-                                   "GPU(s) this server uses: one pins that GPU; several split the model's layers across them (experimental); none lets macOS choose. The shortcuts pick every card at once, or one whole Infinity Fabric link."),
+                       defaultTitle: "Default",
+                       help: "GPU(s) this server uses: one pins that GPU; several split the model's layers across them (experimental); none lets macOS choose. The shortcuts pick every card at once, or one whole Infinity Fabric link.",
                        onDefault: { gpuIndex = -1; gpuList = [] },
                        onSelect: select, onToggle: toggle)
     }
 
     private var label: String {
         let sel = selection
-        if sel.count >= 2 { return loc.t("Reparto · %@ GPUs", "Split · %@ GPUs", "\(sel.count)") }
+        if sel.count >= 2 { return "Split · \(sel.count) GPUs" }
         if let i = sel.first, let g = hardware.gpus.first(where: { $0.index == i }) { return g.name }
-        return loc.t("GPU predeterminada", "Default GPU")
+        return "Default GPU"
     }
 
     private func select(_ indices: [Int]) {
@@ -357,13 +350,12 @@ struct CatalogActionButton: View {
     let model: CatalogModel
     let est: MemoryEstimate
     @EnvironmentObject var models: ModelStore
-    @EnvironmentObject var loc: Localizer
     @AppStorage(SettingsKeys.modelPath) private var modelPath = ""
 
     var body: some View {
         if let local = models.localModel(fileName: model.fileName) {
             if modelPath == local.url.path {
-                Label(loc.t("Activo", "Active"), systemImage: "checkmark.circle.fill")
+                Label("Active", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green).font(.callout)
             } else {
                 UseModelButton(path: local.url.path, modelName: model.name)
@@ -371,9 +363,9 @@ struct CatalogActionButton: View {
         } else if let item = models.downloadItem(fileName: model.fileName) {
             InlineDownloadProgress(item: item)
         } else if est.level == .no {
-            Text(loc.t("No compatible", "Not compatible")).font(.caption).foregroundStyle(.secondary)
+            Text("Not compatible").font(.caption).foregroundStyle(.secondary)
         } else {
-            Button(loc.t("Descargar", "Download"), systemImage: "arrow.down.circle") {
+            Button("Download", systemImage: "arrow.down.circle") {
                 models.download(urlString: model.urlString)
             }
             .glassButton(prominent: true)
@@ -385,7 +377,6 @@ struct CatalogActionButton: View {
 /// Live download state for one file, inline on its model card.
 struct InlineDownloadProgress: View {
     @ObservedObject var item: DownloadItem
-    @EnvironmentObject var loc: Localizer
     @EnvironmentObject var models: ModelStore
 
     var body: some View {
@@ -393,12 +384,12 @@ struct InlineDownloadProgress: View {
         case .preparing:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text(loc.t("Preparando…", "Preparing…")).font(.caption).foregroundStyle(.secondary)
+                Text("Preparing…").font(.caption).foregroundStyle(.secondary)
             }
         case .verifying:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text(loc.t("Verificando…", "Verifying…")).font(.caption).foregroundStyle(.secondary)
+                Text("Verifying…").font(.caption).foregroundStyle(.secondary)
             }
         case .downloading, .paused:
             HStack(spacing: 7) {
@@ -413,25 +404,25 @@ struct InlineDownloadProgress: View {
                     Image(systemName: item.phase == .paused ? "play.circle" : "pause.circle")
                 }
                 .buttonStyle(.borderless)
-                .iconHelp(item.phase == .paused ? loc.t("Reanudar", "Resume") : loc.t("Pausar", "Pause"))
-                Button { models.cancelDownload(item) } label: { Label(loc.t("Quitar", "Clear"), systemImage: "xmark.circle") }
+                .iconHelp(item.phase == .paused ? "Resume" : "Pause")
+                Button { models.cancelDownload(item) } label: { Label("Clear", systemImage: "xmark.circle") }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
-                    .iconHelp(loc.t("Cancelar y borrar parcial", "Cancel and delete partial"))
+                    .iconHelp("Cancel and delete partial")
             }
         case .finished:
-            Label(loc.t("Listo", "Done"), systemImage: "checkmark.seal.fill")
+            Label("Done", systemImage: "checkmark.seal.fill")
                 .foregroundStyle(.green).font(.caption)
         case .failed(let message):
             HStack(spacing: 7) {
-                Label(loc.t("Error", "Failed"), systemImage: "exclamationmark.triangle")
+                Label("Failed", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red).font(.caption).help(message)
                 Button { models.retry(item) } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(loc.t("Reintentar la descarga", "Retry the download"))
-                .help(loc.t("Reintentar la descarga desde cero.", "Retry the download from scratch."))
+                .accessibilityLabel("Retry the download")
+                .help("Retry the download from scratch.")
             }
         }
     }

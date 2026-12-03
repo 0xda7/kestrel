@@ -7,11 +7,10 @@ import UniformTypeIdentifiers
 
 struct AudioCanvas: View {
     @ObservedObject var studio: AudioStudioController
-    @EnvironmentObject private var loc: Localizer
     @AppStorage(SettingsKeys.audioExportFormat) private var exportFormatRaw = AudioExportFormat.srt.rawValue
     @AppStorage(SettingsKeys.audioExportTrack) private var exportTrackRaw = AudioExportTrack.translated.rawValue
     @AppStorage(SettingsKeys.audioTranscriptMode) private var transcriptModeRaw = AudioTranscriptMode.original.rawValue
-    @AppStorage(SettingsKeys.audioTargetLanguage) private var targetLanguage = "Español"
+    @AppStorage(SettingsKeys.audioTargetLanguage) private var targetLanguage = "English"
     @AppStorage(SettingsKeys.audioGlossary) private var glossary = ""
     @AppStorage(SettingsKeys.audioTranslationModel) private var translationModel = ""
     @AppStorage(SettingsKeys.audioFollowTranscript) private var followTranscript = true
@@ -55,7 +54,7 @@ struct AudioCanvas: View {
             studio.select(url)
             return true
         } isTargeted: { dropTargeted = $0 }
-        .alert(loc.t("No se pudo exportar", "Could not export"),
+        .alert("Could not export",
                isPresented: $showExportError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -82,33 +81,28 @@ struct AudioCanvas: View {
         .sheet(isPresented: $stylingSubtitles) {
             SubtitleStyleSheet(sourceURL: studio.sourceURL,
                                cues: studio.exportCues(for: exportTrack))
-                .environmentObject(loc)
         }
     }
 
     private var emptyDropZone: some View {
         ContentUnavailableView {
-            Label(loc.t("Audio y subtítulos", "Audio and subtitles"),
+            Label("Audio and subtitles",
                   systemImage: "waveform.and.mic")
         } description: {
-            Text(loc.t("Arrastra aquí una película, una grabación o una pista de audio para transcribirla localmente con la GPU.",
-                       "Drop a movie, recording, or audio track here to transcribe it locally on the GPU."))
+            Text("Drop a movie, recording, or audio track here to transcribe it locally on the GPU.")
         } actions: {
-            Button(loc.t("Elegir archivo…", "Choose file…"),
+            Button("Choose file…",
                    systemImage: "folder", action: pickMedia)
                 .glassButton(prominent: true)
                 .controlSize(.large)
-                .help(loc.t("Selecciona un archivo de audio o vídeo del Mac.",
-                            "Select an audio or video file from your Mac."))
-            Button(loc.t("Abrir proyecto…", "Open project…"),
+                .help("Select an audio or video file from your Mac.")
+            Button("Open project…",
                    systemImage: "folder.badge.gearshape", action: openProject)
-                .help(loc.t("Abre una transcripción guardada sin volver a procesarla.",
-                            "Opens a saved transcript without processing it again."))
+                .help("Opens a saved transcript without processing it again.")
             if studio.hasRecoveryProject {
-                Button(loc.t("Recuperar último trabajo", "Recover last work"),
+                Button("Recover last work",
                        systemImage: "clock.arrow.circlepath", action: recoverProject)
-                    .help(loc.t("Restaura el último trabajo guardado automáticamente.",
-                                "Restores the last automatically saved work."))
+                    .help("Restores the last automatically saved work.")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -141,7 +135,7 @@ struct AudioCanvas: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(loc.t("Transcripción", "Transcript"))
+                    Text("Transcript")
                         .font(.headline)
                     if !studio.cues.isEmpty {
                         Text(resultSummary).font(.caption).foregroundStyle(.secondary)
@@ -150,9 +144,9 @@ struct AudioCanvas: View {
                 Spacer()
                 if studio.hasTranslation {
                     GlassSegmentedControl(selection: $transcriptModeRaw, segments: [
-                        .init(value: AudioTranscriptMode.original.rawValue, title: loc.t("Original", "Original")),
-                        .init(value: AudioTranscriptMode.translated.rawValue, title: loc.t("Traducción", "Translation")),
-                        .init(value: AudioTranscriptMode.bilingual.rawValue, title: loc.t("Ambos", "Both")),
+                        .init(value: AudioTranscriptMode.original.rawValue, title: "Original"),
+                        .init(value: AudioTranscriptMode.translated.rawValue, title: "Translation"),
+                        .init(value: AudioTranscriptMode.bilingual.rawValue, title: "Both"),
                     ])
                 }
                 if showInlineTools, !studio.cues.isEmpty {
@@ -176,71 +170,70 @@ struct AudioCanvas: View {
         HStack(spacing: 8) {
             projectMenu
             Toggle(isOn: $followTranscript) {
-                Label(loc.t("Seguir reproducción", "Follow playback"), systemImage: "location.fill")
+                Label("Follow playback", systemImage: "location.fill")
                     .labelStyle(.iconOnly)
             }
                 .toggleStyle(.button)
-                .iconHelp(loc.t("Seguir reproducción", "Follow playback"))
+                .iconHelp("Follow playback")
             Toggle(isOn: $editing) {
-                Label(loc.t("Editar segmentos", "Edit segments"), systemImage: "pencil")
+                Label("Edit segments", systemImage: "pencil")
                     .labelStyle(.iconOnly)
             }
                 .toggleStyle(.button)
-                .iconHelp(loc.t("Editar segmentos", "Edit segments"))
-            Button(loc.t("Copiar texto", "Copy text"), systemImage: "doc.on.doc", action: copyText)
-                .help(loc.t("Copia el texto sin marcas de tiempo.", "Copies the text without timestamps."))
+                .iconHelp("Edit segments")
+            Button("Copy text", systemImage: "doc.on.doc", action: copyText)
+                .help("Copies the text without timestamps.")
                 .labelStyle(.iconOnly)
                 .buttonStyle(GlassIconButtonStyle())
-                .iconHelp(loc.t("Copiar texto", "Copy text"))
+                .iconHelp("Copy text")
             exportMenu
         }
     }
 
     private var projectMenu: some View {
         Menu {
-            Button(loc.t("Abrir proyecto…", "Open project…"), systemImage: "folder", action: openProject)
-            Button(loc.t("Guardar proyecto…", "Save project…"), systemImage: "square.and.arrow.down", action: saveProject)
-                .help(loc.t("Guarda la transcripción, traducción y glosario para recuperarlos sin reprocesar.",
-                            "Saves the transcript, translation and glossary to restore them without reprocessing."))
+            Button("Open project…", systemImage: "folder", action: openProject)
+            Button("Save project…", systemImage: "square.and.arrow.down", action: saveProject)
+                .help("Saves the transcript, translation and glossary to restore them without reprocessing.")
                 .disabled(studio.originalCues.isEmpty)
             if studio.hasRecoveryProject {
-                Button(loc.t("Recuperar último trabajo", "Recover last work"),
+                Button("Recover last work",
                        systemImage: "clock.arrow.circlepath", action: recoverProject)
             }
         } label: {
-            Label(loc.t("Proyecto", "Project"), systemImage: "folder.badge.gearshape")
+            Label("Project", systemImage: "folder.badge.gearshape")
                 .labelStyle(.iconOnly)
         }
         .menuStyle(.borderlessButton)
-        .iconHelp(loc.t("Proyecto", "Project"))
+        .iconHelp("Project")
     }
 
     private var exportMenu: some View {
         Menu {
             exportMenuContent
         } label: {
-            Label(loc.t("Exportar", "Export"), systemImage: "square.and.arrow.up")
+            Label("Export", systemImage: "square.and.arrow.up")
                 .labelStyle(.iconOnly)
         }
         .menuStyle(.borderlessButton)
-        .iconHelp(loc.t("Exportar", "Export"))
+        .iconHelp("Export")
     }
 
     @ViewBuilder private var exportMenuContent: some View {
-        Picker(loc.t("Formato", "Format"), selection: $exportFormatRaw) {
+        Picker("Format", selection: $exportFormatRaw) {
             ForEach(AudioExportFormat.allCases) { Text($0.rawValue.uppercased()).tag($0.rawValue) }
         }
-        Picker(loc.t("Contenido", "Content"), selection: $exportTrackRaw) {
-            Text(loc.t("Original", "Original")).tag(AudioExportTrack.original.rawValue)
-            Text(loc.t("Traducción", "Translation")).tag(AudioExportTrack.translated.rawValue)
-            Text(loc.t("Bilingüe", "Bilingual")).tag(AudioExportTrack.bilingual.rawValue)
+        Picker("Content", selection: $exportTrackRaw) {
+            Text("Original").tag(AudioExportTrack.original.rawValue)
+            Text("Translation").tag(AudioExportTrack.translated.rawValue)
+            Text("Bilingual").tag(AudioExportTrack.bilingual.rawValue)
         }
         Divider()
-        Button(loc.t("Guardar subtítulos…", "Save subtitles…"), systemImage: "doc.badge.arrow.up", action: exportResult)
+        Button("Save subtitles…", systemImage: "doc.badge.arrow.up", action: exportResult)
         if studio.isVideo {
-            Button(loc.t("Apariencia de los subtítulos…", "Subtitle appearance…"),
+            Button("Subtitle appearance…",
                    systemImage: "textformat") { stylingSubtitles = true }
-            Button(loc.t("Crear vídeo subtitulado…", "Create captioned video…"),
+            Button("Create captioned video…",
                    systemImage: "film", action: exportCaptionedVideo)
                 .disabled(videoExporter.isExporting)
         }
@@ -249,27 +242,27 @@ struct AudioCanvas: View {
     private var toolsPanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                toolSectionTitle(loc.t("Herramientas", "Transcript tools"), icon: "sparkles")
-                toolButton(loc.t("Seguir reproducción", "Follow playback"),
+                toolSectionTitle("Transcript tools", icon: "sparkles")
+                toolButton("Follow playback",
                            icon: "location.fill", active: followTranscript) {
                     followTranscript.toggle()
                 }
-                toolButton(loc.t("Editar segmentos", "Edit segments"),
+                toolButton("Edit segments",
                            icon: "pencil", active: editing) { editing.toggle() }
-                toolButton(loc.t("Copiar texto", "Copy text"), icon: "doc.on.doc") { copyText() }
+                toolButton("Copy text", icon: "doc.on.doc") { copyText() }
 
                 Divider()
-                toolSectionTitle(loc.t("Proyecto", "Project"), icon: "folder.badge.gearshape")
-                toolButton(loc.t("Abrir proyecto…", "Open project…"), icon: "folder") { openProject() }
-                toolButton(loc.t("Guardar proyecto…", "Save project…"), icon: "square.and.arrow.down",
+                toolSectionTitle("Project", icon: "folder.badge.gearshape")
+                toolButton("Open project…", icon: "folder") { openProject() }
+                toolButton("Save project…", icon: "square.and.arrow.down",
                            disabled: studio.originalCues.isEmpty) { saveProject() }
                 if studio.hasRecoveryProject {
-                    toolButton(loc.t("Recuperar último trabajo", "Recover last work"),
+                    toolButton("Recover last work",
                                icon: "clock.arrow.circlepath") { recoverProject() }
                 }
 
                 Divider()
-                toolSectionTitle(loc.t("Formatos de exportación", "Export formats"),
+                toolSectionTitle("Export formats",
                                  icon: "square.and.arrow.up")
                 VStack(spacing: 7) {
                     ForEach(AudioExportFormat.allCases) { format in
@@ -296,17 +289,17 @@ struct AudioCanvas: View {
                     }
                 }
 
-                Picker(loc.t("Contenido", "Content"), selection: $exportTrackRaw) {
-                    Text(loc.t("Original", "Original")).tag(AudioExportTrack.original.rawValue)
-                    Text(loc.t("Traducción", "Translation")).tag(AudioExportTrack.translated.rawValue)
-                    Text(loc.t("Bilingüe", "Bilingual")).tag(AudioExportTrack.bilingual.rawValue)
+                Picker("Content", selection: $exportTrackRaw) {
+                    Text("Original").tag(AudioExportTrack.original.rawValue)
+                    Text("Translation").tag(AudioExportTrack.translated.rawValue)
+                    Text("Bilingual").tag(AudioExportTrack.bilingual.rawValue)
                 }
 
                 if studio.isVideo {
                     Divider()
-                    toolSectionTitle(loc.t("Vídeo subtitulado", "Captioned video"), icon: "film")
-                    toolButton(loc.t("Apariencia", "Appearance"), icon: "textformat") { stylingSubtitles = true }
-                    toolButton(loc.t("Crear copia MOV…", "Create MOV copy…"), icon: "film.badge.plus",
+                    toolSectionTitle("Captioned video", icon: "film")
+                    toolButton("Appearance", icon: "textformat") { stylingSubtitles = true }
+                    toolButton("Create MOV copy…", icon: "film.badge.plus",
                                disabled: videoExporter.isExporting || studio.cues.isEmpty) {
                         exportCaptionedVideo()
                     }
@@ -342,10 +335,10 @@ struct AudioCanvas: View {
 
     private func exportDescription(_ format: AudioExportFormat) -> String {
         switch format {
-        case .srt: return loc.t("SubRip con tiempos", "SubRip subtitles")
-        case .vtt: return loc.t("WebVTT con tiempos", "WebVTT subtitles")
-        case .text: return loc.t("Texto sin tiempos", "Plain text")
-        case .json: return loc.t("Datos y marcas de tiempo", "Data with timestamps")
+        case .srt: return "SubRip subtitles"
+        case .vtt: return "WebVTT subtitles"
+        case .text: return "Plain text"
+        case .json: return "Data with timestamps"
         }
     }
 
@@ -354,11 +347,9 @@ struct AudioCanvas: View {
         let language = studio.detectedLanguage.isEmpty ? "" : " · \(studio.detectedLanguage.uppercased())"
         let translating = studio.translationBatchCount > 0 && studio.stage == .translating
         let translation = translating
-            ? " · " + loc.t("%@/%@ traducidos", "%@/%@ translated",
-                            "\(studio.translatedBatchCount)", "\(studio.translationBatchCount)")
+            ? " · " + "\(studio.translatedBatchCount)/\(studio.translationBatchCount) translated"
             : ""
-        return loc.t("%@ segmentos · %@ palabras%@%@", "%@ segments · %@ words%@%@",
-                     "\(studio.cues.count)", "\(words)", language, translation)
+        return "\(studio.cues.count) segments · \(words) words\(language)\(translation)"
     }
 
     private func pickMedia() {

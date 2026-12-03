@@ -17,7 +17,6 @@ struct RichContentBlock: View {
     let kind: RichContentKind
     @State private var height: CGFloat = 140
     @State private var previewing = false
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,12 +25,12 @@ struct RichContentBlock: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(loc.t("Ampliar", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right") {
+                Button("Expand", systemImage: "arrow.up.left.and.arrow.down.right") {
                     previewing = true
                 }
                     .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
-                .help(loc.t("Abrir vista interactiva", "Open interactive preview"))
+                .help("Open interactive preview")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -44,13 +43,12 @@ struct RichContentBlock: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .sheet(isPresented: $previewing) {
             RichContentPreview(source: source, kind: kind, title: label)
-                .environmentObject(loc)
         }
     }
 
     private var label: String {
         switch kind {
-        case .math, .inlineMath: loc.t("Fórmula", "Formula")
+        case .math, .inlineMath: "Formula"
         case .mermaid: "Mermaid"
         case .svg: "SVG"
         }
@@ -72,14 +70,13 @@ private struct RichContentPreview: View {
     @State private var height: CGFloat = 600
     @State private var zoom: CGFloat = 1
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(title).font(.headline)
                 Spacer()
-                Button(loc.t("Reducir", "Zoom out"), systemImage: "minus.magnifyingglass") {
+                Button("Zoom out", systemImage: "minus.magnifyingglass") {
                     zoom = max(0.5, zoom - 0.15)
                 }
                     .labelStyle(.iconOnly)
@@ -87,16 +84,16 @@ private struct RichContentPreview: View {
                 Text("\(Int((zoom * 100).rounded()))%")
                     .font(.system(.caption, design: .monospaced))
                     .frame(width: 44)
-                Button(loc.t("Tamaño real", "Actual size"), systemImage: "1.magnifyingglass") {
+                Button("Actual size", systemImage: "1.magnifyingglass") {
                     zoom = 1
                 }
                     .labelStyle(.iconOnly)
-                Button(loc.t("Ampliar", "Zoom in"), systemImage: "plus.magnifyingglass") {
+                Button("Zoom in", systemImage: "plus.magnifyingglass") {
                     zoom = min(3, zoom + 0.15)
                 }
                     .labelStyle(.iconOnly)
                 .disabled(zoom >= 3)
-                Button(loc.t("Cerrar", "Close"), systemImage: "xmark", action: dismiss.callAsFunction)
+                Button("Close", systemImage: "xmark", action: dismiss.callAsFunction)
                     .labelStyle(.iconOnly)
                     .keyboardShortcut(.cancelAction)
             }

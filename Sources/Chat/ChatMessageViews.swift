@@ -50,7 +50,6 @@ struct MessageBubble: View, Equatable {
             && a.isLastUser == b.isLastUser && a.canRegenerate == b.canRegenerate
     }
 
-    @EnvironmentObject var loc: Localizer
     @State private var thinkExpanded = false
     @State private var copied = false
     @State private var hovering = false
@@ -101,7 +100,7 @@ struct MessageBubble: View, Equatable {
     private var actionsRow: some View {
         HStack(spacing: 0) {
             actionButton(copied ? "checkmark" : "doc.on.doc",
-                         help: loc.t("Copiar mensaje", "Copy message"),
+                         help: "Copy message",
                          tint: copied ? .green : .secondary) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(
@@ -111,30 +110,30 @@ struct MessageBubble: View, Equatable {
             }
             if isLastAssistant && canRegenerate {
                 actionButton("arrow.clockwise",
-                             help: loc.t("Regenerar respuesta", "Regenerate response"),
+                             help: "Regenerate response",
                              action: onRegenerate)
                 actionButton("arrow.right.to.line.compact",
-                             help: loc.t("Continuar respuesta", "Continue response"),
+                             help: "Continue response",
                              action: onContinue)
             }
             if isUser && canRegenerate {
                 actionButton("pencil",
-                             help: loc.t("Editar y reenviar", "Edit and resend"),
+                             help: "Edit and resend",
                              action: onEdit)
             }
             actionButton("arrow.triangle.branch",
-                         help: loc.t("Bifurcar conversación aquí", "Fork conversation here"),
+                         help: "Fork conversation here",
                          action: onFork)
             actionButton("trash",
-                         help: loc.t("Eliminar desde este mensaje", "Delete from this message"),
+                         help: "Delete from this message",
                          tint: .red) {
                 confirmingDelete = true
             }
             if !isUser && !isTool {
                 actionButton(showRawOutput ? "doc.richtext.fill" : "doc.plaintext",
                              help: showRawOutput
-                             ? loc.t("Mostrar respuesta renderizada", "Show rendered response")
-                             : loc.t("Mostrar salida sin procesar", "Show raw output")) {
+                             ? "Show rendered response"
+                             : "Show raw output") {
                     showRawOutput.toggle()
                 }
             }
@@ -161,9 +160,9 @@ struct MessageBubble: View, Equatable {
             VStack(alignment: isUser ? .trailing : .leading, spacing: 3) {
                 // header
                 HStack(spacing: 8) {
-                    Text(isUser ? loc.t("Tú", "You")
-                         : isTool ? loc.t("Herramienta", "Tool")
-                         : loc.t("Asistente", "Assistant"))
+                    Text(isUser ? "You"
+                         : isTool ? "Tool"
+                         : "Assistant")
                         .font(.caption.weight(.medium))
                     Text(message.date.formatted(date: .omitted, time: .shortened))
                         .font(.caption2).foregroundStyle(.tertiary)
@@ -176,19 +175,18 @@ struct MessageBubble: View, Equatable {
                         Text("MTP \(Int((accept * 100).rounded()))%")
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .help(loc.t("Aceptación de la predicción multi-token: qué fracción de los tokens que el cabezal MTP adelantó resultó correcta. Más alta = más aceleración, sin cambio de calidad.",
-                                        "Multi-token prediction acceptance: the fraction of tokens the MTP head drafted that turned out right. Higher = more speedup, no quality change."))
+                            .help("Multi-token prediction acceptance: the fraction of tokens the MTP head drafted that turned out right. Higher = more speedup, no quality change.")
                     }
                     if let timings = message.timings {
                         Button {
                             showingMetrics.toggle()
                         } label: {
-                            Label(loc.t("Métricas", "Metrics"), systemImage: "gauge.with.dots.needle.33percent")
+                            Label("Metrics", systemImage: "gauge.with.dots.needle.33percent")
                                 .labelStyle(.iconOnly)
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .help(loc.t("Métricas de procesamiento y generación", "Prompt and generation metrics"))
+                        .help("Prompt and generation metrics")
                         .popover(isPresented: $showingMetrics, arrowEdge: .bottom) {
                             ChatMetricsView(timings: timings)
                         }
@@ -225,9 +223,7 @@ struct MessageBubble: View, Equatable {
                                     .font(.caption)
                                     .padding(.horizontal, 8).padding(.vertical, 3)
                                     .background(.quaternary.opacity(0.7), in: Capsule())
-                                    .help(loc.t("Archivo enviado al modelo en este turno (~%@ tokens).",
-                                                "File sent to the model this turn (~%@ tokens).",
-                                                String(a.estimatedTokens)))
+                                    .help("File sent to the model this turn (~\(String(a.estimatedTokens)) tokens).")
                             }
                         }
                     }
@@ -242,8 +238,8 @@ struct MessageBubble: View, Equatable {
                             Button {
                                 withAnimation(.easeInOut(duration: 0.2)) { thinkExpanded.toggle() }
                             } label: {
-                                reasoningHeader(isThinkingLive ? loc.t("Razonando…", "Thinking…")
-                                                               : loc.t("Razonamiento", "Reasoning"),
+                                reasoningHeader(isThinkingLive ? "Thinking…"
+                                                               : "Reasoning",
                                                 expanded: thinkExpanded)
                             }
                             .buttonStyle(.plain)
@@ -296,13 +292,12 @@ struct MessageBubble: View, Equatable {
             hoverDismissTask = nil
         }
         .confirmationDialog(
-            loc.t("¿Eliminar este mensaje y todo lo que sigue?",
-                  "Delete this message and everything after it?"),
+            "Delete this message and everything after it?",
             isPresented: $confirmingDelete,
             titleVisibility: .visible
         ) {
-            Button(loc.t("Eliminar", "Delete"), role: .destructive, action: onDelete)
-            Button(loc.t("Cancelar", "Cancel"), role: .cancel) { }
+            Button("Delete", role: .destructive, action: onDelete)
+            Button("Cancel", role: .cancel) { }
         }
         .sheet(item: $previewAttachment) { MediaAttachmentPreview(attachment: $0) }
     }
@@ -348,7 +343,6 @@ struct StreamingMessageBubble: View {
     @ObservedObject var live: LiveStream
     let message: ChatMessage
     var frozen: StreamSnapshot? = nil
-    @EnvironmentObject var loc: Localizer
     @AppStorage(SettingsKeys.smoothTyping) private var smoothTyping = true
 
     private var visibleText: String { frozen?.visible ?? live.visibleText }
@@ -377,7 +371,7 @@ struct StreamingMessageBubble: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(loc.t("Asistente", "Assistant")).font(.caption.weight(.medium))
+                    Text("Assistant").font(.caption.weight(.medium))
                     Text(message.date.formatted(date: .omitted, time: .shortened))
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -389,11 +383,11 @@ struct StreamingMessageBubble: View {
                                 toggleReasoning()
                             } label: {
                                 HStack(spacing: 6) {
-                                    reasoningHeader(visibleText.isEmpty ? loc.t("Razonando…", "Thinking…")
-                                                                        : loc.t("Razonamiento", "Reasoning"),
+                                    reasoningHeader(visibleText.isEmpty ? "Thinking…"
+                                                                        : "Reasoning",
                                                     expanded: live.reasoningExpanded)
                                     if live.reasoningExpanded && visibleText.isEmpty {
-                                        Text(loc.t("actualización ligera", "light updates"))
+                                        Text("light updates")
                                             .font(.caption).foregroundStyle(.tertiary)
                                     }
                                 }
@@ -501,15 +495,14 @@ struct StreamingRichText: View {
 /// a timer when it does not.
 struct PrefillStatusLabel: View {
     let progress: Double?
-    @EnvironmentObject var loc: Localizer
 
     // Ordered by the progress at which each takes over.
-    private let phrases: [(String, String)] = [
-        ("Procesando el prompt…", "Processing the prompt…"),
-        ("Leyendo el contexto…",  "Reading the context…"),
-        ("Repasando el historial…", "Going over the history…"),
-        ("Preparando la respuesta…", "Preparing the answer…"),
-        ("Casi listo…", "Almost there…"),
+    private let phrases: [String] = [
+        "Processing the prompt…",
+        "Reading the context…",
+        "Going over the history…",
+        "Preparing the answer…",
+        "Almost there…",
     ]
 
     private func phraseIndex(for p: Double) -> Int {
@@ -526,13 +519,13 @@ struct PrefillStatusLabel: View {
         Group {
             if let p = progress {
                 let i = phraseIndex(for: p)
-                Text(loc.t(phrases[i].0, phrases[i].1))
+                Text(phrases[i])
                     .contentTransition(.opacity)
                     .animation(.easeInOut(duration: 0.4), value: i)
             } else {
                 TimelineView(.periodic(from: .now, by: 2.2)) { context in
                     let i = Int(context.date.timeIntervalSinceReferenceDate / 2.2) % phrases.count
-                    Text(loc.t(phrases[i].0, phrases[i].1))
+                    Text(phrases[i])
                         .contentTransition(.opacity)
                         .animation(.easeInOut(duration: 0.4), value: i)
                 }

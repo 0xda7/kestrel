@@ -34,9 +34,9 @@ let port = 8791
 let localAPIKey: String? = "test-local-key"
 let history: [[String: Any]] = [
     ["role": "system", "content": "You are Kestrel."],
-    ["role": "user", "content": "Hola"],
-    ["role": "assistant", "content": "¡Hola! ¿Qué tal?"],
-    ["role": "user", "content": "Resume esto."],
+    ["role": "user", "content": "Hello"],
+    ["role": "assistant", "content": "Hello! How are you?"],
+    ["role": "user", "content": "Summarize this."],
 ]
 var oldBody: [String: Any] = [
     "messages": history,

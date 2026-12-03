@@ -12,7 +12,6 @@ struct ServerDetailView: View {
     @ObservedObject var server: ServerController
     @EnvironmentObject private var manager: ServerManager
     @EnvironmentObject private var models: ModelStore
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var vram: VRAMMonitor
     @EnvironmentObject private var control: ControlPanelState
     @State private var tab: Tab = .configuration
@@ -41,16 +40,16 @@ struct ServerDetailView: View {
 
     private var configurationModeBar: some View {
         HStack(spacing: 12) {
-            Label(loc.t("Nivel de configuración", "Configuration level"),
+            Label("Configuration level",
                   systemImage: showAdvanced ? "slider.horizontal.3" : "person.fill")
                 .font(.system(size: 13, weight: .semibold))
-            Text(showAdvanced ? loc.t("Avanzado", "Advanced") : loc.t("Básico", "Basic"))
+            Text(showAdvanced ? "Advanced" : "Basic")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(showAdvanced ? Color.appAccent : .secondary)
                 .padding(.horizontal, 9).padding(.vertical, 4)
                 .background((showAdvanced ? Color.appAccent : Color.secondary).opacity(0.10), in: Capsule())
             Spacer()
-            Toggle(loc.t("Mostrar opciones avanzadas", "Show advanced options"), isOn: $showAdvanced)
+            Toggle("Show advanced options", isOn: $showAdvanced)
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.system(size: 12, weight: .medium))
@@ -59,35 +58,34 @@ struct ServerDetailView: View {
         .frame(maxWidth: .infinity, minHeight: 44)
         .background(WorkspaceStyle.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(WorkspaceStyle.border))
-        .help(loc.t("Activa la configuración técnica del servidor.",
-                    "Enables the server's technical configuration."))
+        .help("Enables the server's technical configuration.")
     }
 
     private var metricStrip: some View {
         let settings = server.effectiveSettings()
         let estimate = estimatedMemory(for: settings)
         return LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 14)], spacing: 14) {
-            DashboardMetric(title: loc.t("Última generación", "Last generation"), icon: "bolt.fill",
+            DashboardMetric(title: "Last generation", icon: "bolt.fill",
                             value: server.genSpeed.map { String(format: "%.1f t/s", $0) } ?? "—",
-                            detail: loc.t("Velocidad de la petición más reciente", "Most recent request speed"),
+                            detail: "Most recent request speed",
                             history: Array(server.genHistory.suffix(28)))
-            DashboardMetric(title: loc.t("Peticiones", "Requests"), icon: "bubble.left.and.text.bubble.right",
+            DashboardMetric(title: "Requests", icon: "bubble.left.and.text.bubble.right",
                             value: "\(server.requestCount)",
-                            detail: loc.t("Completadas en esta sesión", "Completed this session"), tint: .chartSecondary)
-            DashboardMetric(title: loc.t("Uso de VRAM", "VRAM usage"), icon: "memorychip",
+                            detail: "Completed this session", tint: .chartSecondary)
+            DashboardMetric(title: "VRAM usage", icon: "memorychip",
                             value: vram.gpus.isEmpty ? "—" : String(format: "%.1f / %.0f GB", vram.usedMB / 1024, vram.totalMB / 1024),
                             detail: String(format: "%.0f%%", vram.fraction * 100), progress: vram.fraction)
-            DashboardMetric(title: loc.t("Memoria estimada", "Estimated memory"), icon: "gauge.with.needle",
+            DashboardMetric(title: "Estimated memory", icon: "gauge.with.needle",
                             value: estimate.map { String(format: "%.1f GB VRAM", $0.vramGB) } ?? "—",
                             detail: estimate.map { String(format: "%.1f GB RAM", $0.ramGB) }
-                                ?? loc.t("Selecciona un modelo", "Choose a model"), tint: .chartSecondary)
-            DashboardMetric(title: loc.t("Longitud de contexto", "Context length"), icon: "doc.plaintext",
+                                ?? "Choose a model", tint: .chartSecondary)
+            DashboardMetric(title: "Context length", icon: "doc.plaintext",
                             value: settings.contextAutomatic
-                                ? "\(loc.t("Auto", "Auto")) · \(max(settings.resolvedCtx / 1024, 1))k"
+                                ? "\("Auto") · \(max(settings.resolvedCtx / 1024, 1))k"
                                 : "\(settings.ctx / 1024)k",
                             detail: settings.contextAutomatic
-                                ? loc.t("Calculada al iniciar: pesa el modelo y tu VRAM", "Computed at launch: weighs the model and your VRAM")
-                                : loc.t("Máximo configurado", "Configured maximum"),
+                                ? "Computed at launch: weighs the model and your VRAM"
+                                : "Configured maximum",
                             progress: min(Double(settings.resolvedCtx) / 262_144, 1), tint: .chartSecondary)
         }
     }
@@ -125,7 +123,6 @@ private struct ServerDetailHero: View {
     @ObservedObject var server: ServerController
     @EnvironmentObject private var manager: ServerManager
     @EnvironmentObject private var models: ModelStore
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var control: ControlPanelState
     @AppStorage(SettingsKeys.modelPath) private var globalModelPath = ""
     @AppStorage(SettingsKeys.ncmoe) private var globalNcmoe = 0
@@ -158,11 +155,11 @@ private struct ServerDetailHero: View {
             ModelBrandIcon(name: settings.modelPath, size: 54)
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
-                    Text(settings.modelPath.isEmpty ? loc.t("Sin modelo", "No model") : model.title)
+                    Text(settings.modelPath.isEmpty ? "No model" : model.title)
                         .font(.system(size: 23, weight: .bold))
                     modelMenu
                 }
-                Text(model.quant.isEmpty ? loc.t("Configura un modelo para esta instancia", "Configure a model for this instance") : model.quant)
+                Text(model.quant.isEmpty ? "Configure a model for this instance" : model.quant)
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
                 HStack(spacing: 7) {
                     if let params = model.paramsB { chip(String(format: "%.1fB params", params), "atom") }
@@ -173,7 +170,7 @@ private struct ServerDetailHero: View {
                 Text(description(for: model))
                     .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2)
                 if let local = localModel(at: settings.modelPath) {
-                    Button(loc.t("Ver detalles del modelo", "View model details") + "  →") {
+                    Button("View model details" + "  →") {
                         inspectedModel = local
                     }
                     .buttonStyle(.plain).foregroundStyle(Color.appAccent).font(.system(size: 13, weight: .medium))
@@ -193,12 +190,12 @@ private struct ServerDetailHero: View {
 
     private func description(for model: ModelName) -> String {
         if model.badges.contains("Coder") {
-            return loc.t("Modelo local especializado en programación y tareas con herramientas.", "Local model specialized in coding and tool-driven work.")
+            return "Local model specialized in coding and tool-driven work."
         }
         if model.badges.contains("Vision") {
-            return loc.t("Modelo multimodal local para texto, imágenes y conversación.", "Local multimodal model for text, images and conversation.")
+            return "Local multimodal model for text, images and conversation."
         }
-        return loc.t("Modelo local para conversación, escritura y tareas cotidianas.", "Local model for chat, writing and everyday tasks.")
+        return "Local model for chat, writing and everyday tasks."
     }
 
     private func localModel(at path: String) -> LocalModel? {
@@ -234,7 +231,7 @@ private struct ServerDetailHero: View {
                 ServerStateBadge(state: server.state)
                     .font(.system(size: 15, weight: .semibold))
                 if let started = server.startedAt {
-                    Text(loc.t("Activo durante %@", "Uptime %@", duration(from: started, to: context.date)))
+                    Text("Uptime \(duration(from: started, to: context.date))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -247,28 +244,28 @@ private struct ServerDetailHero: View {
             ServerWebUIButton(server: server)
                 .glassButton()
             Button { server.restart(server.effectiveSettings()) } label: {
-                Label(loc.t("Reiniciar", "Restart"), systemImage: "arrow.clockwise")
+                Label("Restart", systemImage: "arrow.clockwise")
             }
             .glassButton()
             .disabled(server.state != .running)
             .opacity(server.state == .running ? 1 : 0.48)
             .help(server.state == .running
-                  ? loc.t("Reiniciar este servidor", "Restart this server")
-                  : loc.t("Disponible cuando el servidor está activo", "Available while the server is running"))
+                  ? "Restart this server"
+                  : "Available while the server is running")
             if server.state == .running || server.state == .starting {
                 Button { server.stop() } label: {
-                    Label(loc.t("Detener servidor", "Stop server"), systemImage: "stop.fill")
+                    Label("Stop server", systemImage: "stop.fill")
                 }.glassButton(prominent: true)
             } else {
                 Button { server.start(settings) } label: {
-                    Label(loc.t("Iniciar servidor", "Start server"), systemImage: "play.fill")
+                    Label("Start server", systemImage: "play.fill")
                 }.glassButton(prominent: true)
                     .disabled(settings.routerMode ? models.models.isEmpty : settings.modelPath.isEmpty)
             }
             if server.state == .running || server.profile != nil {
                 Menu {
                     if server.profile != nil {
-                        Button(loc.t("Eliminar servidor", "Delete server"), systemImage: "trash", role: .destructive) {
+                        Button("Delete server", systemImage: "trash", role: .destructive) {
                             manager.removeServer(server.id)
                             control.serverAnchor = nil
                         }
@@ -284,10 +281,10 @@ private struct ServerDetailHero: View {
         let current = server.effectiveSettings().modelPath
         return Menu {
             if models.models.isEmpty {
-                Text(loc.t("No hay modelos descargados", "No downloaded models"))
+                Text("No downloaded models")
             } else {
                 ForEach(ModelFamilyGroup.grouped(models.models)) { group in
-                    Section(group.isOther ? loc.t("Otros", "Others") : group.family) {
+                    Section(group.isOther ? "Others" : group.family) {
                         ForEach(group.models) { local in
                             Button {
                                 selectModel(local.url.path)
@@ -307,7 +304,7 @@ private struct ServerDetailHero: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .disabled(server.state == .running || server.state == .starting)
-        .help(loc.t("Cambiar el modelo de este servidor", "Change this server's model"))
+        .help("Change this server's model")
     }
 
     private func selectModel(_ path: String) {
@@ -331,15 +328,14 @@ private struct ServerDetailHero: View {
 
 private struct ServerDetailTabs: View {
     @Binding var selection: ServerDetailView.Tab
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         GlassSegmentedControl(selection: $selection, segments: [
-            .init(value: .configuration, title: loc.t("Configuración", "Configuration"), systemImage: "slider.horizontal.3"),
-            .init(value: .performance, title: loc.t("Rendimiento", "Performance"), systemImage: "chart.xyaxis.line"),
+            .init(value: .configuration, title: "Configuration", systemImage: "slider.horizontal.3"),
+            .init(value: .performance, title: "Performance", systemImage: "chart.xyaxis.line"),
             .init(value: .logs, title: "Logs", systemImage: "doc.text"),
             .init(value: .api, title: "API", systemImage: "chevron.left.forwardslash.chevron.right"),
-            .init(value: .integrations, title: loc.t("Integraciones", "Integrations"), systemImage: "point.3.connected.trianglepath.dotted")
+            .init(value: .integrations, title: "Integrations", systemImage: "point.3.connected.trianglepath.dotted")
         ])
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -350,7 +346,6 @@ private struct ServerConfigurationWorkspace: View {
     @Binding var showAdvanced: Bool
     @EnvironmentObject private var manager: ServerManager
     @EnvironmentObject private var models: ModelStore
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var profileStore: ProfileStore
 
     @AppStorage(SettingsKeys.modelPath) private var globalModelPath = ""
@@ -392,10 +387,10 @@ private struct ServerConfigurationWorkspace: View {
                     }
                     Spacer()
                     Button { resetOverrides() } label: {
-                        Label(loc.t("Restablecer valores", "Reset to defaults"), systemImage: "arrow.counterclockwise")
+                        Label("Reset to defaults", systemImage: "arrow.counterclockwise")
                     }.glassButton()
                     Button { manager.persist() } label: {
-                        Label(loc.t("Guardar cambios", "Save changes"), systemImage: "checkmark")
+                        Label("Save changes", systemImage: "checkmark")
                     }.glassButton(prominent: true)
                 }
             }
@@ -403,29 +398,29 @@ private struct ServerConfigurationWorkspace: View {
     }
 
     private func serverSettingsCard(_ settings: ServerSettings) -> some View {
-        DetailPanel(title: loc.t("Ajustes del servidor", "Server settings"),
-                    subtitle: loc.t("Opciones principales de esta instancia.", "Core settings for this server instance."), icon: "server.rack", fill: true) {
-            ServerSettingRow(icon: "shippingbox", title: loc.t("Modelo", "Model")) {
+        DetailPanel(title: "Server settings",
+                    subtitle: "Core settings for this server instance.", icon: "server.rack", fill: true) {
+            ServerSettingRow(icon: "shippingbox", title: "Model") {
                 KestrelDropdown(selection: modelSelection(settings), options: modelOptions,
-                             placeholder: loc.t("Elige un modelo", "Choose a model"), listWidth: 390)
+                             placeholder: "Choose a model", listWidth: 390)
             }
             if showAdvanced {
-                ServerSettingRow(icon: "number.square", title: loc.t("Puerto", "Port")) {
+                ServerSettingRow(icon: "number.square", title: "Port") {
                     TextField("", value: port(settings), format: .number.grouping(.never))
                         .multilineTextAlignment(.trailing).workspaceTextField(width: 126)
-                        .accessibilityLabel(loc.t("Puerto", "Port"))
+                        .accessibilityLabel("Port")
                 }
             }
-            ServerSettingRow(icon: "doc.plaintext", title: loc.t("Longitud de contexto", "Context length")) {
+            ServerSettingRow(icon: "doc.plaintext", title: "Context length") {
                 KestrelDropdown(selection: contextChoice(settings), options: contextOptions, width: 180)
             }
-            ServerSettingRow(icon: "wifi", title: loc.t("Descubrible en red local", "Discoverable on local network")) {
-                Toggle(loc.t("Descubrible en red local", "Discoverable on local network"),
+            ServerSettingRow(icon: "wifi", title: "Discoverable on local network") {
+                Toggle("Discoverable on local network",
                        isOn: discovery(settings)).labelsHidden().toggleStyle(.switch)
             }
             if showAdvanced {
-                ServerSettingRow(icon: "number", title: loc.t("Límite de peticiones", "Request limit"),
-                                 detail: loc.t("Solicitudes procesadas en paralelo", "Requests processed in parallel")) {
+                ServerSettingRow(icon: "number", title: "Request limit",
+                                 detail: "Requests processed in parallel") {
                     requestLimitMenu(settings)
                 }
             }
@@ -434,36 +429,35 @@ private struct ServerConfigurationWorkspace: View {
     }
 
     private func engineCard(_ settings: ServerSettings) -> some View {
-        DetailPanel(title: loc.t("Motor y hardware", "Engine and hardware"),
-                    subtitle: loc.t("Perfil de ejecución y aceleración.", "Execution profile and acceleration."), icon: "gearshape", fill: true) {
+        DetailPanel(title: "Engine and hardware",
+                    subtitle: "Execution profile and acceleration.", icon: "gearshape", fill: true) {
             if showAdvanced {
-                ServerSettingRow(icon: "slider.horizontal.3", title: loc.t("Perfil del motor", "Engine profile")) {
+                ServerSettingRow(icon: "slider.horizontal.3", title: "Engine profile") {
                     profileMenu
                 }
             }
             ServerSettingRow(icon: "cpu", title: "GPU") {
                 GPUSelectionMenu(gpuIndex: gpu(settings), gpuList: gpuList(settings))
             }
-            ServerSettingRow(icon: "arrow.triangle.2.circlepath", title: loc.t("Router (multi-modelo)", "Router (multi-model)"),
-                             detail: loc.t("Enruta peticiones entre modelos locales", "Routes requests across local models")) {
-                Toggle(loc.t("Router multi-modelo", "Multi-model router"),
+            ServerSettingRow(icon: "arrow.triangle.2.circlepath", title: "Router (multi-model)",
+                             detail: "Routes requests across local models") {
+                Toggle("Multi-model router",
                        isOn: router(settings)).labelsHidden().toggleStyle(.switch)
             }
             if router(settings).wrappedValue {
-                ServerSettingRow(icon: "square.stack.3d.up", title: loc.t("Modelos simultáneos", "Models loaded at once")) {
+                ServerSettingRow(icon: "square.stack.3d.up", title: "Models loaded at once") {
                     Stepper("\(routerMax(settings).wrappedValue)", value: routerMax(settings), in: 1...4).fixedSize()
                 }
             }
             if showAdvanced {
                 Divider().padding(.vertical, 3)
-                Label(loc.t("Servicios y opciones avanzadas", "Services and advanced options"), systemImage: "slider.horizontal.3")
+                Label("Services and advanced options", systemImage: "slider.horizontal.3")
                     .font(.system(size: 14, weight: .semibold))
-                ServerSettingRow(icon: "point.3.connected.trianglepath.dotted", title: loc.t("Servidor de embeddings", "Embeddings server"),
+                ServerSettingRow(icon: "point.3.connected.trianglepath.dotted", title: "Embeddings server",
                                  detail: server.profile == nil
-                                 ? loc.t("Solo en un segundo servidor dedicado (Servidores → Añadir): el principal sirve el chat y nunca arranca en modo embeddings.",
-                                         "Only on a dedicated second server (Servers → Add): the primary serves chat and never launches embeddings-only.")
-                                 : loc.t("Expone un endpoint compatible con OpenAI", "Exposes an OpenAI-compatible endpoint")) {
-                    Toggle(loc.t("Servidor de embeddings", "Embeddings server"),
+                                 ? "Only on a dedicated second server (Servers → Add): the primary serves chat and never launches embeddings-only."
+                                 : "Exposes an OpenAI-compatible endpoint") {
+                    Toggle("Embeddings server",
                            isOn: embeddings(settings)).labelsHidden().toggleStyle(.switch)
                         // The launch-args guard drops --embeddings on the
                         // primary port (Server.swift): that server must never
@@ -472,12 +466,12 @@ private struct ServerConfigurationWorkspace: View {
                         // instead of silently ignoring the flip.
                         .disabled(server.profile == nil)
                 }
-                ServerSettingRow(icon: "network", title: loc.t("Proxy MCP para la interfaz web", "MCP proxy for the web interface"),
-                                 detail: loc.t("Permite usar MCP mediante la interfaz web", "Allows MCP through the web interface")) {
-                    Toggle(loc.t("Proxy MCP para la interfaz web", "MCP proxy for the web interface"),
+                ServerSettingRow(icon: "network", title: "MCP proxy for the web interface",
+                                 detail: "Allows MCP through the web interface") {
+                    Toggle("MCP proxy for the web interface",
                            isOn: mcpProxy(settings)).labelsHidden().toggleStyle(.switch)
                 }
-                ServerSettingRow(icon: "terminal", title: loc.t("Argumentos extra", "Extra arguments")) {
+                ServerSettingRow(icon: "terminal", title: "Extra arguments") {
                     TextField("--no-warmup -np 2", text: extraArgs(settings))
                         .font(.system(.callout, design: .monospaced))
                         .workspaceTextField(width: 330)
@@ -488,8 +482,8 @@ private struct ServerConfigurationWorkspace: View {
     }
 
     private func modelConfigurationCard(_ settings: ServerSettings) -> some View {
-        DetailPanel(title: loc.t("Configuración del modelo", "Model configuration"),
-                    subtitle: loc.t("Parámetros específicos del modelo seleccionado.", "Model-specific parameters for the selected model."), icon: "cube") {
+        DetailPanel(title: "Model configuration",
+                    subtitle: "Model-specific parameters for the selected model.", icon: "cube") {
             if showAdvanced || ServerSettings.modelIsMoE(at: settings.modelPath) {
                 AdaptiveTwoUp(threshold: 820, spacing: 12) {
                     modelRuntimeGroup(settings)
@@ -501,7 +495,7 @@ private struct ServerConfigurationWorkspace: View {
             }
             if !settings.modelPath.isEmpty {
                 HStack(spacing: 10) {
-                    Label(loc.t("Detectado", "Detected"), systemImage: "checkmark.seal")
+                    Label("Detected", systemImage: "checkmark.seal")
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -515,8 +509,8 @@ private struct ServerConfigurationWorkspace: View {
                     }
                     Spacer(minLength: 8)
                     Label(settings.ncmoe > 0 && ServerSettings.modelIsMoE(at: settings.modelPath)
-                          ? loc.t("Limitado por RAM", "RAM limited")
-                          : loc.t("Limitado por VRAM", "VRAM limited"),
+                          ? "RAM limited"
+                          : "VRAM limited",
                           systemImage: "gauge.with.needle")
                         .font(.caption).foregroundStyle(.secondary).fixedSize()
                 }
@@ -529,23 +523,22 @@ private struct ServerConfigurationWorkspace: View {
     }
 
     private func modelRuntimeGroup(_ settings: ServerSettings) -> some View {
-        ModelConfigurationGroup(title: loc.t("Ejecución", "Runtime"), icon: "memorychip") {
+        ModelConfigurationGroup(title: "Runtime", icon: "memorychip") {
             if showAdvanced {
-                ServerSettingRow(icon: "square.stack.3d.down.right", title: loc.t("Micro-lote", "Micro-batch"),
-                                 detail: loc.t("Equilibra velocidad y memoria", "Balances throughput and memory")) {
+                ServerSettingRow(icon: "square.stack.3d.down.right", title: "Micro-batch",
+                                 detail: "Balances throughput and memory") {
                     KestrelDropdown(selection: ubatch(settings), options: ubatchOptions, width: 184, listWidth: 250)
                 }
                 if settings.ubatchOverflow {
-                    Label(loc.t("El micro-lote elegido no cabe en VRAM junto a pesos, KV y cómputo con la ventana actual; baja el micro-lote o el contexto.",
-                                "The chosen micro-batch does not fit in VRAM next to weights, KV and compute at the current window; lower the micro-batch or the context."),
+                    Label("The chosen micro-batch does not fit in VRAM next to weights, KV and compute at the current window; lower the micro-batch or the context.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
             if ServerSettings.modelIsMoE(at: settings.modelPath) {
                 if showAdvanced { Divider() }
-                ServerSettingRow(icon: "cpu", title: loc.t("Expertos MoE en CPU", "MoE experts on CPU"),
-                                 detail: loc.t("Reduce VRAM usando memoria del sistema", "Trades system memory for lower VRAM use")) {
+                ServerSettingRow(icon: "cpu", title: "MoE experts on CPU",
+                                 detail: "Trades system memory for lower VRAM use") {
                     CompactIntegerStepper(value: ncmoe(settings), range: 0...99)
                 }
             }
@@ -553,10 +546,10 @@ private struct ServerConfigurationWorkspace: View {
     }
 
     private func modelAccelerationGroup(_ settings: ServerSettings) -> some View {
-        ModelConfigurationGroup(title: loc.t("Capacidades y aceleración", "Capabilities and acceleration"), icon: "bolt.horizontal") {
+        ModelConfigurationGroup(title: "Capabilities and acceleration", icon: "bolt.horizontal") {
             if ServerSettings.mightSupportVision(modelPath: settings.modelPath) {
-                ServerSettingRow(icon: "photo", title: loc.t("Modelo de visión", "Vision model"),
-                                 detail: loc.t("Proyector visual para imágenes", "Visual projector used for images")) {
+                ServerSettingRow(icon: "photo", title: "Vision model",
+                                 detail: "Visual projector used for images") {
                     VisionProjectorControl(modelPath: settings.modelPath, layout: .detail,
                                            loadEnabled: vision(settings))
                 }
@@ -564,28 +557,28 @@ private struct ServerConfigurationWorkspace: View {
             if settings.serverBinary == ServerSettings.defaultBinary {
                 if ServerSettings.mightSupportVision(modelPath: settings.modelPath) { Divider() }
                 ServerSettingRow(icon: "bolt.horizontal.fill", title: "Flash Attention",
-                                 detail: loc.t("Aceleración AMD mediante Metal", "AMD acceleration through Metal")) {
+                                 detail: "AMD acceleration through Metal") {
                     Toggle("Flash Attention", isOn: amdFlashAttention(settings))
                         .labelsHidden().toggleStyle(.switch)
                 }
             } else {
                 if ServerSettings.mightSupportVision(modelPath: settings.modelPath) { Divider() }
                 ServerSettingRow(icon: "bolt.horizontal.fill", title: "Flash Attention",
-                                 detail: loc.t("Configuración del motor externo", "External engine configuration")) {
+                                 detail: "External engine configuration") {
                     KestrelDropdown(selection: flashAttention(settings), options: flashAttentionOptions, width: 150)
                 }
             }
             if showAdvanced && ServerSettings.modelUsesMTP(at: settings.modelPath) {
                 Divider()
                 ServerSettingRow(icon: "hare.fill", title: "MTP",
-                                 detail: loc.t("Predicción de múltiples tokens", "Multi-token prediction")) {
+                                 detail: "Multi-token prediction") {
                     MTPControl(modelPath: settings.modelPath)
                 }
             }
             if showAdvanced && ServerSettings.dflashDraftPath(forModel: settings.modelPath) != nil {
                 Divider()
                 ServerSettingRow(icon: "bolt.fill", title: "DFlash",
-                                 detail: loc.t("Decodificación con borrador especulativo", "Speculative draft decoding")) {
+                                 detail: "Speculative draft decoding") {
                     DflashControl(modelPath: settings.modelPath, layout: .detail)
                         .environmentObject(server)
                 }
@@ -593,7 +586,7 @@ private struct ServerConfigurationWorkspace: View {
             if showAdvanced && !ServerSettings.mightSupportVision(modelPath: settings.modelPath) &&
                 !ServerSettings.modelUsesMTP(at: settings.modelPath) &&
                 ServerSettings.dflashDraftPath(forModel: settings.modelPath) == nil {
-                Label(loc.t("Este modelo no declara aceleradores opcionales.", "This model does not declare optional accelerators."),
+                Label("This model does not declare optional accelerators.",
                       systemImage: "info.circle")
                     .font(.caption).foregroundStyle(.secondary).padding(.vertical, 9)
             }
@@ -614,7 +607,7 @@ private struct ServerConfigurationWorkspace: View {
     }
 
     private var modelOptions: [KestrelDropdown<String>.Option] {
-        [.init(value: "", title: loc.t("Sin modelo", "No model"), systemImage: "nosign")] +
+        [.init(value: "", title: "No model", systemImage: "nosign")] +
         models.models.map { local in
             let parsed = ModelName.forPath(local.url.path)
             return .init(value: local.url.path, title: parsed.display,
@@ -624,13 +617,13 @@ private struct ServerConfigurationWorkspace: View {
     }
 
     private var profileOptions: [KestrelDropdown<String>.Option] {
-        [.init(value: "current", title: loc.t("Ajustes actuales", "Current settings"), systemImage: "slider.horizontal.3")] +
+        [.init(value: "current", title: "Current settings", systemImage: "slider.horizontal.3")] +
         profileStore.profiles.map { .init(value: $0.id.uuidString, title: $0.name, systemImage: "person.crop.circle") }
     }
 
     private var contextOptions: [KestrelDropdown<String>.Option] {
-        [.init(value: "automatic", title: loc.t("Automático", "Automatic"),
-               subtitle: loc.t("Calculado al iniciar según modelo y VRAM", "Computed at launch from model and VRAM"), systemImage: "wand.and.stars")] +
+        [.init(value: "automatic", title: "Automatic",
+               subtitle: "Computed at launch from model and VRAM", systemImage: "wand.and.stars")] +
         [8192, 16384, 32768, 65536].map {
             .init(value: String($0), title: "\($0 / 1024)k", systemImage: "doc.plaintext")
         }
@@ -638,20 +631,20 @@ private struct ServerConfigurationWorkspace: View {
 
     private var flashAttentionOptions: [KestrelDropdown<String>.Option] {
         [
-            .init(value: "auto", title: loc.t("Automático", "Automatic")),
-            .init(value: "on", title: loc.t("Activado", "On")),
-            .init(value: "off", title: loc.t("Desactivado", "Off"))
+            .init(value: "auto", title: "Automatic"),
+            .init(value: "on", title: "On"),
+            .init(value: "off", title: "Off")
         ]
     }
 
     private var requestLimitOptions: [KestrelDropdown<Int>.Option] {
-        [.init(value: 0, title: loc.t("Sin límite", "Unlimited"))] + (1...8).map { value in
-            .init(value: value, title: value == 1 ? loc.t("1 petición", "1 request") : loc.t("%@ peticiones", "%@ requests", "\(value)"))
+        [.init(value: 0, title: "Unlimited")] + (1...8).map { value in
+            .init(value: value, title: value == 1 ? "1 request" : "\(value) requests")
         }
     }
 
     private var ubatchOptions: [KestrelDropdown<Int>.Option] {
-        ServerSettings.ubatchOptions.map { .init(value: $0, title: ServerSettings.ubatchLabel($0, loc: loc)) }
+        ServerSettings.ubatchOptions.map { .init(value: $0, title: ServerSettings.ubatchLabel($0)) }
     }
 
 
@@ -863,45 +856,44 @@ private struct CompactIntegerStepper: View {
 private struct ServerPerformanceWorkspace: View {
     @ObservedObject var server: ServerController
     @EnvironmentObject private var vram: VRAMMonitor
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         AdaptiveTwoUp(threshold: 820) { throughput } second: { resources }
     }
 
     private var throughput: some View {
-        DetailPanel(title: loc.t("Rendimiento de inferencia", "Inference performance"),
-                    subtitle: loc.t("Mediciones de la sesión actual.", "Measurements from the current session."), icon: "chart.xyaxis.line") {
-            ServerSettingRow(icon: "text.alignleft", title: loc.t("Procesamiento de prompt", "Prompt processing")) {
+        DetailPanel(title: "Inference performance",
+                    subtitle: "Measurements from the current session.", icon: "chart.xyaxis.line") {
+            ServerSettingRow(icon: "text.alignleft", title: "Prompt processing") {
                 Text(server.promptSpeed.map { String(format: "%.1f t/s", $0) } ?? "—").monospacedDigit()
             }
-            ServerSettingRow(icon: "bolt.fill", title: loc.t("Generación", "Generation")) {
+            ServerSettingRow(icon: "bolt.fill", title: "Generation") {
                 Text(server.genSpeed.map { String(format: "%.1f t/s", $0) } ?? "—").monospacedDigit()
             }
-            ServerSettingRow(icon: "checkmark.circle", title: loc.t("Peticiones completadas", "Completed requests")) {
+            ServerSettingRow(icon: "checkmark.circle", title: "Completed requests") {
                 Text("\(server.requestCount)").monospacedDigit()
             }
             if server.genHistory.count > 1 {
-                DashboardMetric(title: loc.t("Historial de generación", "Generation history"), icon: "waveform.path.ecg",
+                DashboardMetric(title: "Generation history", icon: "waveform.path.ecg",
                                 value: server.genSpeed.map { String(format: "%.1f t/s", $0) } ?? "—",
-                                detail: loc.t("Últimas mediciones", "Latest measurements"),
+                                detail: "Latest measurements",
                                 history: Array(server.genHistory.suffix(28)))
             }
         }
     }
 
     private var resources: some View {
-        DetailPanel(title: loc.t("Recursos", "Resources"),
-                    subtitle: loc.t("Datos ligeros obtenidos del sistema.", "Lightweight telemetry reported by the system."), icon: "gauge.with.needle") {
+        DetailPanel(title: "Resources",
+                    subtitle: "Lightweight telemetry reported by the system.", icon: "gauge.with.needle") {
             ServerSettingRow(icon: "memorychip", title: "VRAM") {
                 Text(String(format: "%.1f / %.0f GB", vram.usedMB / 1024, vram.totalMB / 1024)).monospacedDigit()
             }
             ProgressView(value: vram.fraction).tint(Color.appAccent)
-            ServerSettingRow(icon: "cpu", title: loc.t("Actividad GPU", "GPU activity")) {
-                Text(vram.activityPercent.map { String(format: "%.0f%%", $0) } ?? loc.t("No disponible", "Unavailable"))
+            ServerSettingRow(icon: "cpu", title: "GPU activity") {
+                Text(vram.activityPercent.map { String(format: "%.0f%%", $0) } ?? "Unavailable")
                     .monospacedDigit()
             }
-            ServerSettingRow(icon: "internaldrive", title: loc.t("Memoria del sistema", "System memory")) {
+            ServerSettingRow(icon: "internaldrive", title: "System memory") {
                 Text(String(format: "%.1f / %.0f GB", vram.memoryUsedMB / 1024, vram.memoryTotalMB / 1024)).monospacedDigit()
             }
             ProgressView(value: vram.memoryFraction).tint(Color.chartSecondary)
@@ -911,7 +903,6 @@ private struct ServerPerformanceWorkspace: View {
 
 private struct ServerAPIWorkspace: View {
     @ObservedObject var server: ServerController
-    @EnvironmentObject private var loc: Localizer
 
     var body: some View {
         let settings = server.effectiveSettings()
@@ -919,19 +910,19 @@ private struct ServerAPIWorkspace: View {
     }
 
     private func endpointCard(_ settings: ServerSettings) -> some View {
-        DetailPanel(title: loc.t("Conexión API", "API connection"),
-                    subtitle: loc.t("Compatible con clientes OpenAI.", "Compatible with OpenAI clients."), icon: "network") {
-            ServerSettingRow(icon: "link", title: loc.t("URL base", "Base URL")) {
+        DetailPanel(title: "API connection",
+                    subtitle: "Compatible with OpenAI clients.", icon: "network") {
+            ServerSettingRow(icon: "link", title: "Base URL") {
                 Text(verbatim: "http://127.0.0.1:\(settings.port)/v1")
                     .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
             }
-            ServerSettingRow(icon: "wifi", title: loc.t("Acceso", "Access")) {
-                Text(settings.localNetworkDiscovery ? loc.t("Red local", "Local network") : loc.t("Solo este Mac", "This Mac only"))
+            ServerSettingRow(icon: "wifi", title: "Access") {
+                Text(settings.localNetworkDiscovery ? "Local network" : "This Mac only")
                     .foregroundStyle(.secondary)
             }
             HStack {
                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString("http://127.0.0.1:\(settings.port)/v1", forType: .string) } label: {
-                    Label(loc.t("Copiar URL", "Copy URL"), systemImage: "doc.on.doc")
+                    Label("Copy URL", systemImage: "doc.on.doc")
                 }.glassButton()
                 ServerWebUIButton(server: server)
                     .glassButton(prominent: true)
@@ -940,12 +931,12 @@ private struct ServerAPIWorkspace: View {
     }
 
     private var routesCard: some View {
-        DetailPanel(title: loc.t("Rutas disponibles", "Available routes"),
-                    subtitle: loc.t("Endpoints expuestos por llama.cpp.", "Endpoints exposed by llama.cpp."), icon: "chevron.left.forwardslash.chevron.right") {
-            apiRoute("POST", "/v1/chat/completions", loc.t("Chat y generación", "Chat and generation"))
-            apiRoute("GET", "/v1/models", loc.t("Modelos disponibles", "Available models"))
-            apiRoute("POST", "/v1/embeddings", loc.t("Vectores de embeddings", "Embedding vectors"))
-            apiRoute("GET", "/health", loc.t("Estado del servidor", "Server health"))
+        DetailPanel(title: "Available routes",
+                    subtitle: "Endpoints exposed by llama.cpp.", icon: "chevron.left.forwardslash.chevron.right") {
+            apiRoute("POST", "/v1/chat/completions", "Chat and generation")
+            apiRoute("GET", "/v1/models", "Available models")
+            apiRoute("POST", "/v1/embeddings", "Embedding vectors")
+            apiRoute("GET", "/health", "Server health")
         }
     }
 
@@ -961,35 +952,34 @@ private struct ServerAPIWorkspace: View {
 
 private struct ServerIntegrationsWorkspace: View {
     @ObservedObject var server: ServerController
-    @EnvironmentObject private var loc: Localizer
     @EnvironmentObject private var models: ModelStore
 
     var body: some View {
         let settings = server.effectiveSettings()
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 310), spacing: 14)], spacing: 14) {
-            integration("point.3.connected.trianglepath.dotted", loc.t("Embeddings", "Embeddings"),
-                        loc.t("Búsqueda semántica y aplicaciones RAG.", "Semantic search and RAG applications."),
+            integration("point.3.connected.trianglepath.dotted", "Embeddings",
+                        "Semantic search and RAG applications.",
                         // Same condition the launch-args builder uses: the
                         // primary server never launches --embeddings, so its
                         // card must not claim Enabled for the flag alone.
                         settings.embeddings && settings.port != ServerSettings.fromDefaults().port,
-                        rows: [(loc.t("Endpoint", "Endpoint"), "POST /v1/embeddings"),
-                               (loc.t("Modelo", "Model"), ModelName.forPath(settings.modelPath).title),
-                               (loc.t("Formato", "Format"), "OpenAI compatible")])
-            integration("network", "MCP", loc.t("Puente de herramientas para la interfaz web.", "Tool bridge for the engine web interface."), settings.uiMcpProxy,
-                        rows: [(loc.t("Transporte", "Transport"), "HTTP / SSE"),
-                               (loc.t("Alcance", "Scope"), settings.localNetworkDiscovery ? loc.t("Red local", "Local network") : loc.t("Solo este Mac", "This Mac only")),
-                               (loc.t("Cliente", "Client"), loc.t("Interfaz web del motor", "Engine web interface"))])
-            integration("arrow.triangle.2.circlepath", loc.t("Router de modelos", "Model router"),
-                        loc.t("Selección del modelo en cada petición.", "Model selection on each request."), settings.routerMode,
-                        rows: [(loc.t("Modelos locales", "Local models"), "\(models.models.count)"),
-                               (loc.t("Cargados a la vez", "Loaded at once"), "\(settings.routerModelsMax)"),
-                               (loc.t("Descubrimiento", "Discovery"), "GET /v1/models")])
-            integration("safari", loc.t("Interfaz web", "Web interface"),
-                        loc.t("Chat web incluido con el motor.", "Web chat bundled with the engine."), server.state == .running,
+                        rows: [("Endpoint", "POST /v1/embeddings"),
+                               ("Model", ModelName.forPath(settings.modelPath).title),
+                               ("Format", "OpenAI compatible")])
+            integration("network", "MCP", "Tool bridge for the engine web interface.", settings.uiMcpProxy,
+                        rows: [("Transport", "HTTP / SSE"),
+                               ("Scope", settings.localNetworkDiscovery ? "Local network" : "This Mac only"),
+                               ("Client", "Engine web interface")])
+            integration("arrow.triangle.2.circlepath", "Model router",
+                        "Model selection on each request.", settings.routerMode,
+                        rows: [("Local models", "\(models.models.count)"),
+                               ("Loaded at once", "\(settings.routerModelsMax)"),
+                               ("Discovery", "GET /v1/models")])
+            integration("safari", "Web interface",
+                        "Web chat bundled with the engine.", server.state == .running,
                         rows: [("URL", "http://127.0.0.1:\(settings.port)"),
-                               (loc.t("Estado", "Status"), server.state == .running ? loc.t("Disponible", "Available") : loc.t("Requiere iniciar el servidor", "Start the server to use")),
-                               (loc.t("Acceso", "Access"), settings.localNetworkDiscovery ? loc.t("Red local", "Local network") : loc.t("Solo este Mac", "This Mac only"))],
+                               ("Status", server.state == .running ? "Available" : "Start the server to use"),
+                               ("Access", settings.localNetworkDiscovery ? "Local network" : "This Mac only")],
                         openWeb: true)
         }
     }
@@ -1000,7 +990,7 @@ private struct ServerIntegrationsWorkspace: View {
             HStack {
                 Image(systemName: icon).font(.title2).foregroundStyle(Color.appAccent)
                 Spacer()
-                Label(enabled ? loc.t("Activo", "Enabled") : loc.t("Inactivo", "Disabled"),
+                Label(enabled ? "Enabled" : "Disabled",
                       systemImage: enabled ? "checkmark.circle.fill" : "circle")
                     .font(.caption.weight(.medium)).foregroundStyle(enabled ? .green : .secondary)
             }

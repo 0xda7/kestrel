@@ -7,7 +7,6 @@ import SwiftUI
 
 struct LocalModelDetailsSheet: View {
     let model: LocalModel
-    @EnvironmentObject private var loc: Localizer
     @Environment(\.dismiss) private var dismiss
 
     private var parsed: ModelName { ModelName.forPath(model.url.path) }
@@ -46,46 +45,46 @@ struct LocalModelDetailsSheet: View {
             Spacer(minLength: 12)
             Button { dismiss() } label: { Image(systemName: "xmark") }
                 .buttonStyle(GlassIconButtonStyle())
-                .accessibilityLabel(loc.t("Cerrar", "Close"))
+                .accessibilityLabel("Close")
         }
         .padding(18)
     }
 
     private var informationCard: some View {
-        detailCard(title: loc.t("Información del modelo", "Model information"), icon: "info.circle") {
-            detailRow(loc.t("Nombre del GGUF", "GGUF name"),
+        detailCard(title: "Model information", icon: "info.circle") {
+            detailRow("GGUF name",
                       metadata?.string(for: "general.name") ?? parsed.title)
-            detailRow(loc.t("Arquitectura", "Architecture"),
+            detailRow("Architecture",
                       metadata?.string(for: "general.architecture") ?? parsed.family)
-            detailRow(loc.t("Cuantización", "Quantization"),
-                      parsed.quant.isEmpty ? loc.t("No indicada", "Not reported") : parsed.quant)
+            detailRow("Quantization",
+                      parsed.quant.isEmpty ? "Not reported" : parsed.quant)
             if let sizeLabel = metadata?.string(for: "general.size_label"), !sizeLabel.isEmpty {
-                detailRow(loc.t("Parámetros", "Parameters"), sizeLabel)
+                detailRow("Parameters", sizeLabel)
             } else if let parameters = parsed.paramsB {
-                detailRow(loc.t("Parámetros", "Parameters"), String(format: "%.1fB", parameters))
+                detailRow("Parameters", String(format: "%.1fB", parameters))
             }
-            detailRow(loc.t("Tipo", "Type"), model.isMoE ? "MoE" : loc.t("Denso", "Dense"))
+            detailRow("Type", model.isMoE ? "MoE" : "Dense")
         }
     }
 
     private var provenanceCard: some View {
-        detailCard(title: loc.t("Procedencia", "Provenance"), icon: "arrow.down.circle") {
+        detailCard(title: "Provenance", icon: "arrow.down.circle") {
             if let source {
-                detailRow(loc.t("Registro", "Record"), source.isRecorded
-                          ? loc.t("Descargado con Kestrel", "Downloaded with Kestrel")
-                          : loc.t("Coincidencia del catálogo", "Catalog match"))
+                detailRow("Record", source.isRecorded
+                          ? "Downloaded with Kestrel"
+                          : "Catalog match")
                 if let repository = source.repository {
-                    detailRow(loc.t("Repositorio", "Repository"), repository)
+                    detailRow("Repository", repository)
                 }
                 if let author = source.author {
-                    detailRow(loc.t("Autor", "Author"), author)
+                    detailRow("Author", author)
                 }
                 if let revision = source.revision {
-                    detailRow(loc.t("Revisión", "Revision"), revision)
+                    detailRow("Revision", revision)
                 }
-                detailRow(loc.t("Archivo de origen", "Source file"), source.fileName)
+                detailRow("Source file", source.fileName)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(loc.t("URL de descarga", "Download URL"))
+                    Text("Download URL")
                         .font(.caption).foregroundStyle(.secondary)
                     Text(source.url.absoluteString)
                         .font(.system(.caption, design: .monospaced))
@@ -96,37 +95,35 @@ struct LocalModelDetailsSheet: View {
                 }
                 HStack {
                     if let repositoryURL = source.repositoryURL {
-                        Button(loc.t("Abrir repositorio", "Open repository"), systemImage: "arrow.up.right.square") {
+                        Button("Open repository", systemImage: "arrow.up.right.square") {
                             NSWorkspace.shared.open(repositoryURL)
                         }
                         .glassButton()
                     }
-                    Button(loc.t("Copiar URL", "Copy URL"), systemImage: "doc.on.doc") {
+                    Button("Copy URL", systemImage: "doc.on.doc") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(source.url.absoluteString, forType: .string)
                     }
                     .glassButton()
                 }
             } else {
-                Label(loc.t("No hay una fuente de descarga registrada para este archivo.",
-                            "No download source is recorded for this file."),
+                Label("No download source is recorded for this file.",
                       systemImage: "questionmark.circle")
                     .font(.callout).foregroundStyle(.secondary)
-                Text(loc.t("Puede haberse copiado manualmente a la carpeta de modelos.",
-                           "It may have been copied into the models folder manually."))
+                Text("It may have been copied into the models folder manually.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }
     }
 
     private var localFilesCard: some View {
-        detailCard(title: loc.t("Archivos locales", "Local files"), icon: "internaldrive") {
-            detailRow(loc.t("Archivo principal", "Primary file"), model.name)
-            detailRow(loc.t("Tamaño total", "Total size"),
+        detailCard(title: "Local files", icon: "internaldrive") {
+            detailRow("Primary file", model.name)
+            detailRow("Total size",
                       ByteCountFormatter.string(fromByteCount: model.sizeBytes, countStyle: .file))
-            detailRow(loc.t("Partes", "Parts"), "\(model.partURLs.count)")
+            detailRow("Parts", "\(model.partURLs.count)")
             VStack(alignment: .leading, spacing: 6) {
-                Text(loc.t("Ubicación", "Location")).font(.caption).foregroundStyle(.secondary)
+                Text("Location").font(.caption).foregroundStyle(.secondary)
                 Text(model.url.path)
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
@@ -137,12 +134,12 @@ struct LocalModelDetailsSheet: View {
 
     private var footer: some View {
         HStack {
-            Button(loc.t("Mostrar en Finder", "Reveal in Finder"), systemImage: "folder") {
+            Button("Reveal in Finder", systemImage: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting([model.url])
             }
             .glassButton()
             Spacer()
-            Button(loc.t("Cerrar", "Close")) { dismiss() }
+            Button("Close") { dismiss() }
                 .glassButton(prominent: true)
                 .keyboardShortcut(.defaultAction)
         }

@@ -313,7 +313,7 @@ final class ServerController: ObservableObject {
             // engine or updating this one clears the refusal automatically.
             if ServerSettings.isUnsupportedArchitecture(model: settings.modelPath,
                                                         engine: settings.serverBinary) {
-                state = .failed("Arquitectura no soportada por este motor: este GGUF ya falló al cargar — elige otro modelo, u otro/actualizado motor en Ajustes / model architecture not supported by this engine: this GGUF already failed to load — pick another model, or another/updated engine in Settings")
+                state = .failed("Model architecture not supported by this engine: this GGUF already failed to load — pick another model, or another/updated engine in Settings")
                 return
             }
             // TurboQuant weight quants (tq3_1s/tq4_1s) decode to garbage, so refuse
@@ -456,7 +456,7 @@ final class ServerController: ObservableObject {
                 // A failed write would launch against the STALE preset file —
                 // the engine would come up serving the wrong models, silently.
                 // Fail the launch with the exact cause instead.
-                let msg = "No se pudo escribir el preset del router (\(presetURL.lastPathComponent)): \(error.localizedDescription) / could not write the router preset: the engine is not started against a stale model list"
+                let msg = "Could not write the router preset (\(presetURL.lastPathComponent)): \(error.localizedDescription) — the engine is not started against a stale model list"
                 fileLog.append("[start] \(msg)")
                 state = .failed(msg)
                 return
@@ -531,7 +531,7 @@ final class ServerController: ObservableObject {
                         }
                         self.retryWithoutMmproj = true
                         EngineLock.remove(pid: proc.processIdentifier)
-                        self.consume("\n[Kestrel] el proyector (mmproj) no se pudo cargar — reintentando solo-texto (visión desactivada) / projector failed to load — retrying text-only (vision disabled)\n")
+                        self.consume("\n[Kestrel] projector failed to load — retrying text-only (vision disabled)\n")
                         self.state = .starting
                         self.launch(settings)
                         return
@@ -562,65 +562,65 @@ final class ServerController: ObservableObject {
             watchHealth(port: settings.port)
         } catch {
             fileLog.append("[start] launch failed: \(error.localizedDescription)")
-            state = .failed("No se pudo lanzar: \(error.localizedDescription)")
+            state = .failed("Failed to launch: \(error.localizedDescription)")
         }
     }
 
-    /// Maps known engine failure patterns to actionable, bilingual messages.
+    /// Maps known engine failure patterns to actionable messages.
     static func diagnose(_ log: String, exitCode: Int32) -> String {
         let tail = log.suffix(6000).lowercased()
         if tail.contains("unknown model architecture") || tail.contains("unknown architecture") {
-            return "Arquitectura no soportada por este motor / model architecture not supported by this engine"
+            return "Model architecture not supported by this engine"
         }
         if tail.contains("split_mode_tensor not implemented for architecture") {
-            return "Esta arquitectura no admite el reparto por tensores: cámbialo a por capas en Ajustes / this architecture has no tensor split: switch to by layers in Settings"
+            return "This architecture has no tensor split: switch to by layers in Settings"
         }
         if tail.contains("address already in use") || tail.contains("couldn't bind") {
-            return "Puerto ocupado: cambia el puerto en Ajustes / port busy: change it in Settings"
+            return "Port busy: change it in Settings"
         }
         // A refused block does not necessarily mean total memory is exhausted.
         if tail.contains("failed to allocate buffer, size =") {
             // Graph tensors cannot be split by the weight-buffer cap.
             if tail.contains("ggml_gallocr_reserve") {
-                return "La tarjeta rechazó un bloque de memoria del grafo: reduce el contexto, y si el modelo tiene visión baja el tope de tokens por imagen / the card refused a graph memory block: reduce context, and lower the image token cap if the model has vision"
+                return "The card refused a graph memory block: reduce context, and lower the image token cap if the model has vision"
             }
-            return "La tarjeta rechazó un bloque de memoria demasiado grande: reduce el contexto, o arranca con KESTREL_METAL_MAX_BUFFER_MB=1024 para repartirlo / the card refused a single oversized memory block: reduce context, or start with KESTREL_METAL_MAX_BUFFER_MB=1024 to split it"
+            return "The card refused a single oversized memory block: reduce context, or start with KESTREL_METAL_MAX_BUFFER_MB=1024 to split it"
         }
         if tail.contains("out of memory") || tail.contains("failed to allocate")
             || tail.contains("insufficient memory") || tail.contains("kiogpucommandbuffercallbackerroroutofmemory") {
-            return "Memoria insuficiente: sube 'Expertos MoE en CPU' o reduce el contexto / out of memory: raise 'MoE experts on CPU' or reduce context"
+            return "Out of memory: raise 'MoE experts on CPU' or reduce context"
         }
         if tail.contains("quantized v cache") {
-            return "El KV cuantizado requiere Flash Attention: activa el kernel AMD o usa FA estándar / quantized KV requires Flash Attention: enable the AMD kernel or use standard FA"
+            return "Quantized KV requires Flash Attention: enable the AMD kernel or use standard FA"
         }
         // The tensor named in the abort says whether it is the projector or the model itself.
         if tail.contains("pre-allocated tensor") && tail.contains("cannot run the operation") {
             return tail.contains("pre-allocated tensor (v.")
-                ? "El proyector de visión usa un formato que esta tarjeta no ejecuta (normalmente BF16): descarga el mmproj en F16 / the vision projector uses a format this card cannot run (usually BF16): download the F16 mmproj"
-                : "Un tensor del modelo usa un formato que esta tarjeta no ejecuta (normalmente BF16): usa un GGUF en F16 o cuantizado / a model tensor uses a format this card cannot run (usually BF16): use an F16 or quantized GGUF"
+                ? "The vision projector uses a format this card cannot run (usually BF16): download the F16 mmproj"
+                : "A model tensor uses a format this card cannot run (usually BF16): use an F16 or quantized GGUF"
         }
         // The engine's own wording. Matching a bare "mtp" also matched every file named -MTP-.
         if tail.contains("doesn't contain mtp layers") || tail.contains("failed to create mtp context") {
-            return "Este modelo no trae cabezal MTP: descarga la variante -MTP- / model has no MTP head: download the -MTP- variant"
+            return "Model has no MTP head: download the -MTP- variant"
         }
         if tail.contains("invalid ggml type") || tail.contains("should be in [0,") {
-            return "Cuantización no soportada por el motor (formato de un fork): usa un GGUF con quant estándar (Q4_K_M, Q8_0, Q2_0_g64…) / quantization not supported by the engine (a fork's format): use a GGUF with a standard quant (Q4_K_M, Q8_0, Q2_0_g64…)"
+            return "Quantization not supported by the engine (a fork's format): use a GGUF with a standard quant (Q4_K_M, Q8_0, Q2_0_g64…)"
         }
         // Prism ML models store rotated weights; a transform this engine does not know would
         // load and answer with garbage, so the engine refuses it instead
         if tail.contains("prism.hadamard") || tail.contains("Hadamard") {
-            return "El modelo pide una rotación de Hadamard que este motor no admite: usa otra versión del GGUF / the model asks for a Hadamard rotation this engine does not support: use another build of the GGUF"
+            return "The model asks for a Hadamard rotation this engine does not support: use another build of the GGUF"
         }
         if tail.contains("invalid magic") || tail.contains("failed to load model")
             || tail.contains("error loading model") {
-            return "Modelo dañado o incompleto: vuelve a descargarlo / model file damaged or incomplete: re-download it"
+            return "Model file damaged or incomplete: re-download it"
         }
         if exitCode == SIGILL {
             return AppInfo.isNoAVX2
-                ? "Instrucción ilegal (SIGILL): este CPU no soporta el motor — reporta tu modelo de CPU en GitHub / illegal instruction (SIGILL): this CPU can't run the engine — report your CPU model on GitHub"
-                : "Instrucción ilegal (SIGILL): este CPU no soporta AVX2 — instala la versión no-AVX2 del release / illegal instruction (SIGILL): this CPU lacks AVX2 — install the no-AVX2 build from the release"
+                ? "Illegal instruction (SIGILL): this CPU can't run the engine — report your CPU model on GitHub"
+                : "Illegal instruction (SIGILL): this CPU lacks AVX2 — install the no-AVX2 build from the release"
         }
-        return "El motor terminó con código \(exitCode) — revisa el registro en Ajustes / engine exited with code \(exitCode) — see the log in Settings"
+        return "Engine exited with code \(exitCode) — see the log in Settings"
     }
 
     /// Injectable seam, same doctrine as EngineLock.liveCountForTriage: the
@@ -859,7 +859,7 @@ final class ServerController: ObservableObject {
                 try? await Task.sleep(for: .seconds(2))
             }
             await MainActor.run {
-                self?.state = .failed("El servidor no respondió al health check / the server did not answer the health check — see the log in Settings")
+                self?.state = .failed("The server did not answer the health check — see the log in Settings")
                 self?.stopDiscovery()
                 if let p = self?.process {
                     let pid = p.processIdentifier

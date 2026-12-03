@@ -18,7 +18,6 @@ final class AppObjects {
     let server = ServerManager.shared.active
     let models = ModelStore()
     let vram = VRAMMonitor()
-    let loc = Localizer()
     let bench = BenchmarkController()
     let search = SearchStore()
     let profiles = ProfileStore()

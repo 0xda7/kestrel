@@ -7,27 +7,36 @@ import Foundation
 
 /// Turn-budget exhaustion must read as a recoverable pause, not as the model
 /// going silent mid-mission: the transcript notice names the configured
-/// budget and the one-tap continue action in both languages, and the parked
+/// budget and the one-tap continue action in English, and the parked
 /// continuation carries the real limit so the card never claims a hardcoded
 /// turn count the operator isn't running.
 final class AgentTurnBudgetTests: CheckCase {
-    func testExhaustionNoticeNamesLimitAndContinueActionInBothLanguages() {
+    func testExhaustionNoticeNamesLimitAndContinueAction() {
         for limit in [1, 7, 10, 64] {
             let notice = ChatStore.turnBudgetExhaustedNotice(limit: limit)
             XCTAssertTrue(notice.contains("\(limit)"), "the notice must name the configured limit \(limit)")
-            XCTAssertTrue(notice.contains("«Continuar»"), "the Spanish half must name the one-tap continue action")
-            XCTAssertTrue(notice.contains("\"Continue\""), "the English half must name the one-tap continue action")
-            XCTAssertTrue(notice.contains("Misión en pausa"), "the Spanish sentence must be present")
-            XCTAssertTrue(notice.contains("Mission paused"), "the English sentence must be present")
+            XCTAssertTrue(notice.contains("\"Continue\""), "the notice must name the one-tap continue action")
+            XCTAssertTrue(notice.contains("Mission paused"), "the pause phrase must be present")
+            XCTAssertFalse(notice.contains(" / "), "no bilingual pair marker in: \(notice)")
+            for accent in "áéíóúñ¿¡«»" {
+                XCTAssertFalse(notice.contains(accent), "no Spanish text in: \(notice)")
+            }
         }
     }
 
     func testExhaustionNoticeNamesAFreshBudgetAndKeptTranscript() {
         let notice = ChatStore.turnBudgetExhaustedNotice(limit: 7)
-        XCTAssertTrue(notice.contains("presupuesto nuevo"))
         XCTAssertTrue(notice.contains("fresh budget"))
-        XCTAssertTrue(notice.contains("historial intacto"))
         XCTAssertTrue(notice.contains("transcript intact"))
+    }
+
+    func testPauseNoticeMatchesCurrentAndLegacyFormats() {
+        let current = ChatMessage(role: "assistant", content: ChatStore.turnBudgetExhaustedNotice(limit: 10))
+        let legacy = ChatMessage(role: "assistant", content: "Legacy prefix / Mission paused: the agent used up its 10 tool-turn budget.")
+        let regular = ChatMessage(role: "assistant", content: "Here is your answer.")
+        XCTAssertTrue(ChatStore.isAgentPauseNotice(current))
+        XCTAssertTrue(ChatStore.isAgentPauseNotice(legacy))
+        XCTAssertFalse(ChatStore.isAgentPauseNotice(regular))
     }
 
     func testPendingContinuationCarriesTheRealTurnLimit() {
@@ -45,8 +54,9 @@ extension AgentTurnBudgetTests {
         suite: "AgentTurnBudgetTests",
         instance: { AgentTurnBudgetTests() },
         checks: [
-            .init(name: "testExhaustionNoticeNamesLimitAndContinueActionInBothLanguages") { $0.testExhaustionNoticeNamesLimitAndContinueActionInBothLanguages() },
+            .init(name: "testExhaustionNoticeNamesLimitAndContinueAction") { $0.testExhaustionNoticeNamesLimitAndContinueAction() },
             .init(name: "testExhaustionNoticeNamesAFreshBudgetAndKeptTranscript") { $0.testExhaustionNoticeNamesAFreshBudgetAndKeptTranscript() },
+            .init(name: "testPauseNoticeMatchesCurrentAndLegacyFormats") { $0.testPauseNoticeMatchesCurrentAndLegacyFormats() },
             .init(name: "testPendingContinuationCarriesTheRealTurnLimit") { $0.testPendingContinuationCarriesTheRealTurnLimit() },
         ])
 }

@@ -24,13 +24,13 @@ final class WhisperTranscriptTests: CheckCase {
     }
 
     func testNormalizesWhisperTextOutput() {
-        XCTAssertEqual(WhisperTranscript.normalized("  Hola mundo.\n"), "Hola mundo.")
+        XCTAssertEqual(WhisperTranscript.normalized("  Hello world.\n"), "Hello world.")
     }
 
     func testMicrophoneTranscriptCollapsesInternalLineBreaks() {
         XCTAssertEqual(
-            WhisperTranscript.normalized(" Primera línea\n segunda\t línea  "),
-            "Primera línea segunda línea"
+            WhisperTranscript.normalized(" First line\n second\t line  "),
+            "First line second line"
         )
     }
 
@@ -39,15 +39,15 @@ final class WhisperTranscriptTests: CheckCase {
     }
 
     func testTimestampedJSONBecomesChatReadyText() throws {
-        let json = #"{"transcription":[{"timestamps":{"from":"00:01:02,500"},"text":" Hola mundo. "}]}"#
+        let json = #"{"transcription":[{"timestamps":{"from":"00:01:02,500"},"text":" Hello world. "}]}"#
         XCTAssertEqual(WhisperTranscript.timestamped(jsonData: Data(json.utf8)),
-                       "[00:01:02] Hola mundo.")
+                       "[00:01:02] Hello world.")
     }
 
     func testPersistentServerJSONBecomesChatReadyText() {
-        let json = #"{"segments":[{"start":62.5,"end":65.0,"text":" Hola desde la GPU. "}]}"#
+        let json = #"{"segments":[{"start":62.5,"end":65.0,"text":" Hello from the GPU. "}]}"#
         XCTAssertEqual(WhisperTranscript.timestamped(jsonData: Data(json.utf8)),
-                       "[00:01:02] Hola desde la GPU.")
+                       "[00:01:02] Hello from the GPU.")
     }
 
     func testSpeechPreferencesHaveStablePersistedValues() {
@@ -58,14 +58,14 @@ final class WhisperTranscriptTests: CheckCase {
     }
 
     func testSubtitleRoundTripPreservesTimingAndSingleLineText() {
-        let raw = "1\n00:00:01,250 --> 00:00:03,500\nPrimera línea\nsegunda línea\n\n"
+        let raw = "1\n00:00:01,250 --> 00:00:03,500\nFirst line\nsecond line\n\n"
         let cues = SubtitleCue.parseSRT(raw)
         XCTAssertEqual(cues.count, 1)
         XCTAssertEqual(cues[0].start, 1.25, accuracy: 0.001)
         XCTAssertEqual(cues[0].end, 3.5, accuracy: 0.001)
-        XCTAssertEqual(cues[0].text, "Primera línea segunda línea")
+        XCTAssertEqual(cues[0].text, "First line second line")
         XCTAssertEqual(SubtitleCue.srt(cues),
-                       "1\n00:00:01,250 --> 00:00:03,500\nPrimera línea segunda línea\n")
+                       "1\n00:00:01,250 --> 00:00:03,500\nFirst line second line\n")
     }
 
     func testAudioStudioPreferencesHaveStableValues() {
@@ -159,9 +159,9 @@ final class WhisperTranscriptTests: CheckCase {
     func testSubtitleTranslationUsesAuthenticationAndStructuredJSON() throws {
         let cues = [SubtitleCue(id: 7, start: 1, end: 2, text: "Hello")]
         let request = try AudioStudioController.translationRequest(
-            cues: cues, targetLanguage: "Español", port: 9090,
+            cues: cues, targetLanguage: "French", port: 9090,
             routerModel: "translator", apiKey: "secret",
-            glossary: "Mac Pro = Mac Pro", context: "[6] Previous => Anterior"
+            glossary: "Mac Pro = Mac Pro", context: "[6] Previous => Prior"
         )
         XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:9090/v1/chat/completions")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
@@ -184,7 +184,7 @@ final class WhisperTranscriptTests: CheckCase {
         let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
         XCTAssertTrue(messages[0]["content"]?.contains("reference-only") == true)
         XCTAssertTrue(messages[1]["content"]?.contains("Mac Pro = Mac Pro") == true)
-        XCTAssertTrue(messages[1]["content"]?.contains("Previous => Anterior") == true)
+        XCTAssertTrue(messages[1]["content"]?.contains("Previous => Prior") == true)
     }
 
     func testSubtitleTranslationCreatesOneRequestPerSegment() {
@@ -201,39 +201,39 @@ final class WhisperTranscriptTests: CheckCase {
         let source = (1...20).map {
             SubtitleCue(id: $0, start: Double($0), end: Double($0 + 1), text: "Source \($0)")
         }
-        let translated = Dictionary(uniqueKeysWithValues: (1...12).map { ($0, "Destino \($0)") })
+        let translated = Dictionary(uniqueKeysWithValues: (1...12).map { ($0, "Target \($0)") })
         let context = AudioStudioController.translationContext(
             for: Array(source[12...14]), in: source, translated: translated
         )
         XCTAssertTrue(context.contains("CONSISTENCY MEMORY"))
-        XCTAssertTrue(context.contains("Source 1 => Destino 1"))
+        XCTAssertTrue(context.contains("Source 1 => Target 1"))
         XCTAssertTrue(context.contains("NEIGHBORING CONTEXT"))
         XCTAssertTrue(context.contains("[13] Source 13"))
     }
 
     func testPlainTextCreatesParagraphsFromLongPauses() {
         let cues = [
-            SubtitleCue(id: 1, start: 0, end: 1, text: "Hola"),
-            SubtitleCue(id: 2, start: 1.2, end: 2, text: "mundo."),
-            SubtitleCue(id: 3, start: 5, end: 6, text: "Nuevo párrafo.")
+            SubtitleCue(id: 1, start: 0, end: 1, text: "Hello"),
+            SubtitleCue(id: 2, start: 1.2, end: 2, text: "world."),
+            SubtitleCue(id: 3, start: 5, end: 6, text: "New paragraph.")
         ]
-        XCTAssertEqual(SubtitleCue.plainText(cues), "Hola mundo.\n\nNuevo párrafo.\n")
+        XCTAssertEqual(SubtitleCue.plainText(cues), "Hello world.\n\nNew paragraph.\n")
     }
 
     func testAudioProjectRoundTripPreservesBothTracksAndTranslationSettings() throws {
         let document = AudioProjectDocument(
             version: 1, savedAt: .now, sourcePath: "/tmp/video.mp4",
-            detectedLanguage: "en", targetLanguage: "Español",
+            detectedLanguage: "en", targetLanguage: "French",
             translationModel: "qwen", glossary: "Kestrel = Kestrel",
             originalCues: [SubtitleCue(id: 1, start: 0, end: 1, text: "Hello")],
-            translatedCues: [SubtitleCue(id: 1, start: 0, end: 1, text: "Hola")]
+            translatedCues: [SubtitleCue(id: 1, start: 0, end: 1, text: "Bonjour")]
         )
         let data = try JSONEncoder.audioProject.encode(document)
         let decoded = try JSONDecoder.audioProject.decode(AudioProjectDocument.self, from: data)
         XCTAssertEqual(decoded.translationModel, "qwen")
         XCTAssertEqual(decoded.glossary, "Kestrel = Kestrel")
         XCTAssertEqual(decoded.originalCues.first?.text, "Hello")
-        XCTAssertEqual(decoded.translatedCues.first?.text, "Hola")
+        XCTAssertEqual(decoded.translatedCues.first?.text, "Bonjour")
     }
 
     func testSubtitleTranslationParsesEveryExpectedSegment() throws {
@@ -241,13 +241,13 @@ final class WhisperTranscriptTests: CheckCase {
             SubtitleCue(id: 4, start: 0, end: 1, text: "Hello"),
             SubtitleCue(id: 9, start: 1, end: 2, text: "World")
         ]
-        let content = #"{"translations":[{"id":4,"text":"Hola"},{"id":9,"text":"Mundo"}]}"#
+        let content = #"{"translations":[{"id":4,"text":"Bonjour"},{"id":9,"text":"Monde"}]}"#
         let response: [String: Any] = [
             "choices": [["message": ["content": content]]]
         ]
         let data = try JSONSerialization.data(withJSONObject: response)
         let result = try AudioStudioController.translations(from: data, expectedCues: cues)
-        XCTAssertEqual(result, [4: "Hola", 9: "Mundo"])
+        XCTAssertEqual(result, [4: "Bonjour", 9: "Monde"])
     }
 
     func testSubtitleTranslationRejectsMissingSegmentsWithSpecificError() throws {
@@ -255,14 +255,14 @@ final class WhisperTranscriptTests: CheckCase {
             SubtitleCue(id: 1, start: 0, end: 1, text: "One"),
             SubtitleCue(id: 2, start: 1, end: 2, text: "Two")
         ]
-        let content = #"{"translations":[{"id":1,"text":"Uno"}]}"#
+        let content = #"{"translations":[{"id":1,"text":"Un"}]}"#
         let response: [String: Any] = [
             "choices": [["message": ["content": content]]]
         ]
         let data = try JSONSerialization.data(withJSONObject: response)
         XCTAssertThrowsError(try AudioStudioController.translations(from: data, expectedCues: cues)) {
             XCTAssertTrue($0 is AudioTranslationError)
-            XCTAssertTrue($0.localizedDescription.contains("subtítulos traducidos"))
+            XCTAssertTrue($0.localizedDescription.contains("translated subtitle"))
         }
     }
 
@@ -699,8 +699,6 @@ final class DflashPolicyTests: CheckCase {
         XCTAssertTrue(ModelsView.dflashDownloadHelpEN.contains(
             "For now it speeds up generation on MoE models with CPU-offloaded experts; on full-GPU dense models it can be slower."),
                       "the hardware-class disclosure sentence must survive any restructure")
-        XCTAssertEqual(ModelsView.dflashDownloadHelpES,
-                       "Descargar el draft DFlash para decodificación especulativa (experimental). Por ahora acelera la generación en modelos MoE con expertos en CPU (offload); en denso a GPU completa puede ser más lento.")
     }
 }
 
@@ -1325,8 +1323,8 @@ final class ServerSettingsTests: CheckCase {
         s.mlock = true
         let args = s.benchmarkArguments
         XCTAssertEqual(args[args.firstIndex(of: "--load-mode")! + 1], "mlock",
-                       "medir sin bloquear el modelo no da los números que entrega la app")
-        XCTAssertFalse(args.contains("--mmap"), "flag obsoleto en el motor nuevo")
+                       "measuring without locking the model does not reflect what the app runs")
+        XCTAssertFalse(args.contains("--mmap"), "obsolete flag on the new engine")
         s.mlock = false
         XCTAssertEqual(s.benchmarkArguments[s.benchmarkArguments.firstIndex(of: "--load-mode")! + 1], "none")
     }
@@ -1338,7 +1336,7 @@ final class ServerSettingsTests: CheckCase {
         // one step from either end must not escape it
         XCTAssertEqual(ChatFont.clamp(ChatFont.range.upperBound + ChatFont.step), ChatFont.range.upperBound)
         XCTAssertEqual(ChatFont.clamp(ChatFont.range.lowerBound - ChatFont.step), ChatFont.range.lowerBound)
-        XCTAssertEqual(ChatFont.Base.body.points, 13, "el 100% debe seguir siendo el tamaño del sistema")
+        XCTAssertEqual(ChatFont.Base.body.points, 13, "100% must match the system size")
     }
 
     func testMlockKeepsMmapWhenAsked() {
@@ -1348,7 +1346,7 @@ final class ServerSettingsTests: CheckCase {
         let args = s.arguments
         XCTAssertEqual(args[args.firstIndex(of: "--load-mode")! + 1], "mmap+mlock")
         s.mlock = false
-        XCTAssertFalse(s.arguments.contains("--load-mode"), "sin ninguna opción, el motor decide")
+        XCTAssertFalse(s.arguments.contains("--load-mode"), "without any option, the engine decides")
     }
 
     func testKVQuantAndMlockArguments() {
@@ -1407,9 +1405,9 @@ final class ServerSettingsTests: CheckCase {
     func testStabilityEnvironment() {
         let env = makeSettings().environment
         XCTAssertNil(env["GGML_METAL_CONCURRENCY_DISABLE"],
-                     "la concurrencia la decide el engine según el tipo de GPU, la app no la fija")
+                     "concurrency is chosen by the engine based on GPU type, not fixed by the app")
         XCTAssertEqual(env["GGML_METAL_VRAM_RESERVE_MB"], "1024")
-        XCTAssertNil(env["GGML_METAL_DEVICE_INDEX"], "gpuIndex -1 no debe fijar índice")
+        XCTAssertNil(env["GGML_METAL_DEVICE_INDEX"], "gpuIndex -1 must not pin a device index")
         XCTAssertTrue(env["PATH"]?.contains("/usr/local/bin") == true)
         XCTAssertTrue(env["PATH"]?.contains("/opt/homebrew/bin") == true)
     }
@@ -1421,7 +1419,7 @@ final class ServerSettingsTests: CheckCase {
 
         s.multiGPU = true
         XCTAssertNil(s.environment["GGML_METAL_DEVICE_INDEX"],
-                     "multi-GPU necesita que todos los dispositivos Metal sigan visibles")
+                     "multi-GPU needs all Metal devices to remain visible")
     }
 
     func testServerAndBenchmarkEnableMultiGPUSplitMode() {
@@ -1440,14 +1438,14 @@ final class ServerSettingsTests: CheckCase {
         XCTAssertEqual(s.arguments[s.arguments.firstIndex(of: "--split-mode")! + 1], "tensor")
         XCTAssertEqual(s.benchmarkArguments[s.benchmarkArguments.firstIndex(of: "--split-mode")! + 1], "tensor")
 
-        s.splitMode = "capas"
+        s.splitMode = "unknown"
         XCTAssertEqual(s.arguments[s.arguments.firstIndex(of: "--split-mode")! + 1], "layer",
-                       "un valor guardado que el motor no acepta debe caer en layer")
+                       "a stored value rejected by the engine must fall back to layer")
     }
 
     func testFastHandOffOnlyTravelsWithASplit() {
         var s = makeSettings()
-        XCTAssertNil(s.environment["KESTREL_MGPU_EVENTS"], "sin reparto no hay traspaso entre GPUs")
+        XCTAssertNil(s.environment["KESTREL_MGPU_EVENTS"], "without a split there is no GPU hand-off")
 
         s.multiGPU = true
         XCTAssertEqual(s.environment["KESTREL_MGPU_EVENTS"], "1")
@@ -1459,8 +1457,8 @@ final class ServerSettingsTests: CheckCase {
     func testMultiGPUDefaultsReachTheEngine() {
         // The picker shows both on; the server has to hand the engine the same thing.
         let defaults = ServerSettings.fromDefaults()
-        XCTAssertTrue(defaults.mgpuEvents, "el traspaso rápido es la mayor parte del tg por tensores")
-        XCTAssertTrue(defaults.mgpuPeer, "la casilla del puente aparece marcada, así que debe aplicarse")
+        XCTAssertTrue(defaults.mgpuEvents, "fast hand-off provides most of tensor-split tg speed")
+        XCTAssertTrue(defaults.mgpuPeer, "the peer bridge checkbox defaults on, so it must apply")
 
         var s = makeSettings()
         s.multiGPU = true
@@ -1474,7 +1472,7 @@ final class ServerSettingsTests: CheckCase {
         s.splitMode = "layer"
         XCTAssertEqual(s.environment["KESTREL_MGPU_EVENTS"], "1")
         XCTAssertNil(s.environment["KESTREL_MGPU_PEER"],
-                     "el puente no aporta nada por capas y ahí solo añade presión de memoria")
+                     "the bridge adds no benefit in layer mode and only increases memory pressure")
     }
 
     func testLocalNetworkDiscoveryBindsServerToAllInterfaces() {
@@ -1698,38 +1696,38 @@ final class ChatMessageTests: CheckCase {
 
     func testThinkingBlockIsSeparated() {
         let msg = ChatMessage(role: "assistant",
-                              content: "<think>razonando…</think>La respuesta es 4.")
+                              content: "<think>reasoning…</think>The answer is 4.")
         let parts = msg.parts
-        XCTAssertEqual(parts.thinking, "razonando…")
-        XCTAssertEqual(parts.body, "La respuesta es 4.")
+        XCTAssertEqual(parts.thinking, "reasoning…")
+        XCTAssertEqual(parts.body, "The answer is 4.")
     }
 
     func testUnclosedThinkingIsAllThinking() {
-        let msg = ChatMessage(role: "assistant", content: "<think>aún pensando")
-        XCTAssertEqual(msg.parts.thinking, "aún pensando")
+        let msg = ChatMessage(role: "assistant", content: "<think>still thinking")
+        XCTAssertEqual(msg.parts.thinking, "still thinking")
         XCTAssertEqual(msg.parts.body, "")
     }
 
     func testUserMessageHasNoThinking() {
-        let msg = ChatMessage(role: "user", content: "<think>esto es literal</think>")
+        let msg = ChatMessage(role: "user", content: "<think>this is literal</think>")
         XCTAssertNil(msg.parts.thinking)
     }
 
     func testConversationRoundTripsThroughJSON() throws {
-        var conv = Conversation(title: "Prueba")
-        conv.messages.append(ChatMessage(role: "user", content: "hola"))
+        var conv = Conversation(title: "Test")
+        conv.messages.append(ChatMessage(role: "user", content: "hello"))
         conv.messages.append(ChatMessage(
-            role: "assistant", content: "¡Hola!", genSpeed: 25.7,
+            role: "assistant", content: "Hello!", genSpeed: 25.7,
             timings: ChatTimings(cachedTokens: 100, promptTokens: 20,
                                  promptMilliseconds: 10, generatedTokens: 5,
                                  generationMilliseconds: 250)))
-        conv.draft = ChatDraft(text: "pendiente")
+        conv.draft = ChatDraft(text: "pending")
         let data = try JSONEncoder().encode([conv])
         let back = try JSONDecoder().decode([Conversation].self, from: data)
         XCTAssertEqual(back.first?.messages.count, 2)
         XCTAssertEqual(back.first?.messages.last?.genSpeed, 25.7)
         XCTAssertEqual(back.first?.messages.last?.timings?.generatedTokens, 5)
-        XCTAssertEqual(back.first?.draft?.text, "pendiente")
+        XCTAssertEqual(back.first?.draft?.text, "pending")
     }
 
     func testServerTimingsAreParsedAndRatesCalculated() throws {
@@ -2085,15 +2083,15 @@ final class LiveStreamTests: CheckCase {
 final class CompactionTests: CheckCase {
     private func makeMessages(_ turns: Int) -> [ChatMessage] {
         (0..<turns).flatMap { i in
-            [ChatMessage(role: "user", content: "pregunta \(i)"),
-             ChatMessage(role: "assistant", content: "respuesta \(i)")]
+            [ChatMessage(role: "user", content: "question \(i)"),
+             ChatMessage(role: "assistant", content: "answer \(i)")]
         }
     }
 
     func testCutoffLandsOnUserMessageAndKeepsRecentTurns() {
         let messages = makeMessages(6)   // 12 messages
         let cutoff = ChatStore.compactionCutoff(messages: messages, alreadyCompacted: 0)
-        XCTAssertEqual(cutoff, 8, "debe conservar los 2 últimos intercambios completos")
+        XCTAssertEqual(cutoff, 8, "must keep the last 2 full exchanges")
         XCTAssertEqual(messages[cutoff!].role, "user")
     }
 
@@ -2108,33 +2106,33 @@ final class CompactionTests: CheckCase {
                                                   keepTokens: 1_000)
         XCTAssertNotNil(byTokens)
         XCTAssertLessThan(byTokens!, byPosition!,
-                          "con un turno enorme al final hay que compactar más atrás")
+                          "with a huge turn at the end, compaction must start further back")
     }
 
     func testSummaryIsClampedWhenTheTranscriptShrinks() {
         var c = Conversation(title: "t", messages: makeMessages(4))
-        c.summary = "resumen"
+        c.summary = "summary"
         c.summarizedCount = 8
         c.messages.removeLast(2)
         ChatStore.clampSummary(&c)
         XCTAssertEqual(c.summarizedCount, 6,
-                       "un resumen que cubre más mensajes de los que quedan silencia el resto")
+                       "a summary covering more messages than remain silences the rest")
         let history = ChatStore.requestHistory(system: "", summary: c.summary,
                                                messages: c.messages, from: c.summarizedCount ?? 0)
-        XCTAssertEqual(history.count, 1, "solo el system con el resumen, sin mensajes perdidos")
+        XCTAssertEqual(history.count, 1, "only the system message with the summary, no lost messages")
     }
 
     func testArchivedRangesAreLeftOutOfTheHistoryAndClampedOnTruncation() {
         var c = Conversation(title: "t", messages: makeMessages(5))   // 10 messages
-        c.archived = [ArchivedBlock(from: 2, to: 4, note: "tema cerrado")]
+        c.archived = [ArchivedBlock(from: 2, to: 4, note: "closed topic")]
         let history = ChatStore.requestHistory(system: "", summary: nil,
                                                messages: c.messages, from: 0, archived: c.archived)
-        XCTAssertEqual(history.count, 8, "los dos archivados no se envían")
-        XCTAssertFalse(history.contains { ($0["content"] as? String) == "pregunta 1" })
+        XCTAssertEqual(history.count, 8, "the two archived messages are not sent")
+        XCTAssertFalse(history.contains { ($0["content"] as? String) == "question 1" })
 
         c.messages.removeLast(7)   // leaves 3
         ChatStore.clampSummary(&c)
-        XCTAssertEqual(c.archived?.first?.to, 3, "el bloque se recorta al nuevo final")
+        XCTAssertEqual(c.archived?.first?.to, 3, "the block clamps to the new end")
     }
 
     func testArchiveRangeIsClippedToWhatCanBeArchived() {
@@ -2142,28 +2140,28 @@ final class CompactionTests: CheckCase {
         // can be: the last exchange stays, so the reply in flight keeps its turn.
         let all = ChatMemoryService.validate(from: 0, to: 9, messageCount: 10, summarized: 0)
         XCTAssertEqual(all?.from, 0)
-        XCTAssertEqual(all?.to, 8, "el último intercambio se queda fuera")
+        XCTAssertEqual(all?.to, 8, "the last exchange stays out")
 
         let clipped = ChatMemoryService.validate(from: 0, to: 5, messageCount: 10, summarized: 4)
-        XCTAssertEqual(clipped?.from, 4, "no toca lo que el resumen ya cubre")
+        XCTAssertEqual(clipped?.from, 4, "does not touch what the summary already covers")
         XCTAssertEqual(clipped?.to, 6)
 
         XCTAssertNil(ChatMemoryService.validate(from: 5, to: 2, messageCount: 10, summarized: 0),
-                     "rango invertido")
+                     "inverted range")
         XCTAssertNil(ChatMemoryService.validate(from: 8, to: 9, messageCount: 10, summarized: 0),
-                     "solo el intercambio en curso: no queda nada que archivar")
+                     "only the active exchange: nothing left to archive")
         XCTAssertNil(ChatMemoryService.validate(from: 0, to: 1, messageCount: 2, summarized: 0),
-                     "una conversación de un solo intercambio")
+                     "single-exchange conversation")
     }
 
     func testRecallMatchesIgnoringCaseAndAccents() {
         let blocks = [ArchivedBlock(from: 0, to: 3, note: "n")]
-        let texts = [0: "Migramos la BASE de datos", 1: "otra cosa", 2: "el índice quedó listo"]
-        XCTAssertEqual(ChatMemoryService.matches(query: "base datos", in: blocks,
+        let texts = [0: "Migrated the DATABASE", 1: "something else", 2: "the naïve cache worked"]
+        XCTAssertEqual(ChatMemoryService.matches(query: "database", in: blocks,
                                                  texts: texts, limit: 4), [0])
-        XCTAssertEqual(ChatMemoryService.matches(query: "indice", in: blocks,
+        XCTAssertEqual(ChatMemoryService.matches(query: "naive", in: blocks,
                                                  texts: texts, limit: 4), [2])
-        XCTAssertTrue(ChatMemoryService.matches(query: "inexistente", in: blocks,
+        XCTAssertTrue(ChatMemoryService.matches(query: "missing", in: blocks,
                                                 texts: texts, limit: 4).isEmpty)
     }
 
@@ -2174,13 +2172,13 @@ final class CompactionTests: CheckCase {
 
     func testRequestHistoryFoldsSummaryIntoSystemAndSkipsCompactedMessages() {
         let messages = makeMessages(6)
-        let history = ChatStore.requestHistory(system: "Eres útil.", summary: "Hablamos de A y B.",
+        let history = ChatStore.requestHistory(system: "You are helpful.", summary: "We discussed A and B.",
                                                messages: messages, from: 8)
         XCTAssertEqual(history.count, 5)   // system + 4 recent messages
         XCTAssertEqual(history.first?["role"] as? String, "system")
-        XCTAssertTrue((history.first!["content"] as? String)?.contains("Eres útil.") == true)
-        XCTAssertTrue((history.first!["content"] as? String)?.contains("Hablamos de A y B.") == true)
-        XCTAssertEqual(history[1]["content"] as? String, "pregunta 4")
+        XCTAssertTrue((history.first!["content"] as? String)?.contains("You are helpful.") == true)
+        XCTAssertTrue((history.first!["content"] as? String)?.contains("We discussed A and B.") == true)
+        XCTAssertEqual(history[1]["content"] as? String, "question 4")
     }
 
     func testRequestHistoryWithoutSummaryOrSystemHasNoSystemMessage() {
@@ -2192,9 +2190,9 @@ final class CompactionTests: CheckCase {
 
     func testRequestHistoryDropsReasoningOnlyAssistantMessage() {
         let messages = [
-            ChatMessage(role: "user", content: "hola"),
-            ChatMessage(role: "assistant", content: "<think>solo razonamiento"),
-            ChatMessage(role: "user", content: "¿qué pasó?"),
+            ChatMessage(role: "user", content: "hello"),
+            ChatMessage(role: "assistant", content: "<think>reasoning only"),
+            ChatMessage(role: "user", content: "what happened?"),
         ]
         let history = ChatStore.requestHistory(system: "", summary: nil,
                                                messages: messages, from: 0)
@@ -2204,26 +2202,26 @@ final class CompactionTests: CheckCase {
         // the seam merges them into one user message. A failed turn must
         // never poison the rest of the conversation.
         XCTAssertEqual(history.map { $0["role"] as? String ?? "" }, ["user"])
-        XCTAssertEqual(history.last?["content"] as? String, "hola\n\n¿qué pasó?")
+        XCTAssertEqual(history.last?["content"] as? String, "hello\n\nwhat happened?")
     }
 
     func testAttachmentsAreFoldedIntoTheWireHistory() {
-        let msg = ChatMessage(role: "user", content: "¿Qué hace este código?",
+        let msg = ChatMessage(role: "user", content: "What does this code do?",
                               attachments: [ChatAttachment(name: "main.swift", content: "print(1)")])
         let history = ChatStore.requestHistory(system: "", summary: nil, messages: [msg], from: 0)
         XCTAssertEqual(history.count, 1)
         let wire = history[0]["content"] as? String ?? ""
         XCTAssertTrue(wire.contains("main.swift"))
         XCTAssertTrue(wire.contains("```swift\nprint(1)\n```"))
-        XCTAssertTrue(wire.hasSuffix("¿Qué hace este código?"))
+        XCTAssertTrue(wire.hasSuffix("What does this code do?"))
     }
 
     func testMessageWithoutAttachmentsKeepsItsPlainContentDecodable() throws {
         // Pre-attachment JSON (no 'attachments' key) must keep decoding.
-        let json = #"{"id":"00000000-0000-0000-0000-000000000001","role":"user","content":"hola","date":700000000}"#
+        let json = #"{"id":"00000000-0000-0000-0000-000000000001","role":"user","content":"hello","date":700000000}"#
         let decoded = try JSONDecoder().decode(ChatMessage.self, from: Data(json.utf8))
         XCTAssertNil(decoded.attachments)
-        XCTAssertEqual(decoded.wireContent, "hola")
+        XCTAssertEqual(decoded.wireContent, "hello")
     }
 
     func testStreamingErrorIsExtractedFromSuccessfulHTTPStream() {
@@ -2393,25 +2391,15 @@ final class LocalizationTests: CheckCase {
     func testDocsNeverMentionForbiddenNames() {
         for section in DocsContent.en {
             XCTAssertFalse(section.body.localizedCaseInsensitiveContains("claude"),
-                           "la documentación no debe mencionar asistentes de IA")
+                           "docs must not mention AI assistants")
         }
     }
 
-    func testLocalizerAlwaysResolvesEnglish() {
-        // English-only product language (operator directive 2026-10-14):
-        // the switcher is gone and t() always resolves the English half.
-        let loc = Localizer()
-        XCTAssertEqual(loc.language, "en")
-        XCTAssertFalse(loc.isSpanish)
-        XCTAssertEqual(loc.t("hola", "hello"), "hello")
-    }
-
     func testDynamicMoeOptimizationStatesLocalizeInEnglish() {
-        let loc = Localizer()
-        XCTAssertEqual(DynamicMoeOptimizationState.testingDirect(slots: 8).localized(using: loc),
+        XCTAssertEqual(DynamicMoeOptimizationState.testingDirect(slots: 8).localized(),
                        "Testing direct dMoE K8…")
         XCTAssertEqual(DynamicMoeOptimizationState.optimizedSplit(slots: 64, ringSlots: 8)
-            .localized(using: loc), "Optimized: split route K64 + ring8")
+            .localized(), "Optimized: split route K64 + ring8")
     }
 }
 
@@ -2423,10 +2411,10 @@ final class ShellWordsTests: CheckCase {
     }
 
     func testQuotedArgumentsStayTogether() {
-        XCTAssertEqual(ShellWords.split(#"--system "hola mundo" -x"#),
-                       ["--system", "hola mundo", "-x"])
-        XCTAssertEqual(ShellWords.split("--name 'San Juan' x"),
-                       ["--name", "San Juan", "x"])
+        XCTAssertEqual(ShellWords.split(#"--system "hello world" -x"#),
+                       ["--system", "hello world", "-x"])
+        XCTAssertEqual(ShellWords.split("--name 'St. John' x"),
+                       ["--name", "St. John", "x"])
     }
 
     func testEmptyQuotesProduceEmptyArgument() {
@@ -2463,7 +2451,7 @@ final class CatalogTests: CheckCase {
     func testCatalogURLsAreWellFormed() {
         for model in Catalog.models {
             let url = URL(string: model.urlString)
-            XCTAssertEqual(url?.scheme, "https", "URL inválida en \(model.name)")
+            XCTAssertEqual(url?.scheme, "https", "invalid URL in \(model.name)")
             XCTAssertEqual(url?.host, "huggingface.co")
             XCTAssertTrue(model.fileName.hasSuffix(".gguf"))
         }
@@ -2477,10 +2465,10 @@ final class CatalogTests: CheckCase {
 
     func testRecommendationExistsForReferenceHardware() {
         let recs = Catalog.recommendations(for: referenceHW)
-        XCTAssertFalse(recs.isEmpty, "debe haber modelos recomendados para 12GB VRAM + 32GB RAM")
+        XCTAssertFalse(recs.isEmpty, "should recommend models for 12GB VRAM + 32GB RAM")
         for rec in recs {
             XCTAssertGreaterThanOrEqual(rec.est.level, .good,
-                                        "\(rec.model.name) no debería recomendarse si no corre bien")
+                                        "\(rec.model.name) should not be recommended unless it runs well")
         }
     }
 }
@@ -2590,16 +2578,16 @@ final class ReleaseNotesRangeTests: CheckCase {
 
 final class SmartTitleTests: CheckCase {
     func testStripsMarkdownAndCutsAtWordBoundary() {
-        XCTAssertEqual(ChatStore.smartTitle(from: "## Hola mundo"), "Hola mundo")
-        let long = "Explícame paso a paso cómo funciona el prefill descompuesto en tarjetas AMD"
+        XCTAssertEqual(ChatStore.smartTitle(from: "## Hello world"), "Hello world")
+        let long = "Explain step by step how decomposed prefill works on AMD graphics cards"
         let t = ChatStore.smartTitle(from: long)
         XCTAssertTrue(t.hasSuffix("…"))
         XCTAssertLessThanOrEqual(t.count, 50)
     }
 
     func testUsesFirstMeaningfulLine() {
-        XCTAssertEqual(ChatStore.smartTitle(from: "\n\n- item uno\nresto"), "item uno")
-        XCTAssertEqual(ChatStore.smartTitle(from: "hola"), "hola")
+        XCTAssertEqual(ChatStore.smartTitle(from: "\n\n- item one\nrest"), "item one")
+        XCTAssertEqual(ChatStore.smartTitle(from: "hello"), "hello")
     }
 }
 
@@ -2749,7 +2737,7 @@ final class ModelNameTests: CheckCase {
         let r = EngineCheck.parse(clean)
         XCTAssertTrue(r.ok)
         XCTAssertEqual(r.simdWidth, 32)
-        XCTAssertTrue(EngineCheck.report(r, localized: { _, en in en }).contains("no need to report"))
+        XCTAssertTrue(EngineCheck.report(r).contains("no need to report"))
     }
 
     func testEngineCheckBinarySitsNextToTheEngine() {
@@ -2761,7 +2749,6 @@ extension ServerSettingsTests {
     @MainActor func testDiagnoseExplainsAnArchitectureWithoutTensorSplit() {
         let log = "llama_model_load: error loading model: LLAMA_SPLIT_MODE_TENSOR not implemented for architecture 'deepseek4'"
         let hint = ServerController.diagnose(log, exitCode: 1)
-        XCTAssertTrue(hint.contains("por capas"), hint)
         XCTAssertTrue(hint.contains("by layers"), hint)
     }
 }
@@ -3026,7 +3013,6 @@ extension LocalizationTests {
         instance: { LocalizationTests() },
         checks: [
             .init(name: "testDocsNeverMentionForbiddenNames") { $0.testDocsNeverMentionForbiddenNames() },
-            .init(name: "testLocalizerAlwaysResolvesEnglish") { $0.testLocalizerAlwaysResolvesEnglish() },
             .init(name: "testDynamicMoeOptimizationStatesLocalizeInEnglish") { $0.testDynamicMoeOptimizationStatesLocalizeInEnglish() },
         ])
 }
@@ -3258,21 +3244,6 @@ final class EnterpriseHardeningTests: CheckCase {
         XCTAssertEqual(qArgs[qv + 1], "turbo4")
     }
 
-    /// English is the product language: the picker is gone and a stored
-    /// "es" must not bring Spanish back.
-    func testLocalizerIsEnglishOnly() throws {
-        UserDefaults.standard.set("es", forKey: "lang")
-        defer { UserDefaults.standard.removeObject(forKey: "lang") }
-        let loc = Localizer()
-        XCTAssertEqual(loc.language, "en")
-        XCTAssertEqual(loc.t("Idioma", "Language"), "Language")
-        XCTAssertFalse(loc.isSpanish)
-    }
-
-
-
-
-
     /// Audit fix (77de404): every LocalSecretStore write (engine key,
     /// provider route keys, archive token) must land 0600 inside a 0700
     /// directory — atomically at creation.
@@ -3478,15 +3449,15 @@ final class EnterpriseHardeningTests: CheckCase {
         var r = EngineCheckResult()
         r.launchError = "Operation not permitted (errno 1)"
         XCTAssertFalse(r.ok, "a failed launch is not a clean run")
-        let verdict = EngineCheck.verdict(r) { $1 }
+        let verdict = EngineCheck.verdict(r)
         XCTAssertTrue(verdict.contains("failed to launch"),
                       "the verdict must state the launch error, got: \(verdict)")
         XCTAssertTrue(verdict.contains("Operation not permitted"))
-        let report = EngineCheck.report(r) { _, en in en }
+        let report = EngineCheck.report(r)
         XCTAssertTrue(report.contains("FAILED TO LAUNCH: Operation not permitted"),
                       "the diagnostics report must carry the launch error")
         // The clean-run shape is unchanged for results without a launch error.
-        XCTAssertFalse(EngineCheck.report(EngineCheckResult()) { _, en in en }.contains("FAILED TO LAUNCH"))
+        XCTAssertFalse(EngineCheck.report(EngineCheckResult()).contains("FAILED TO LAUNCH"))
     }
 
     /// Audit fix (77de404, KES-08): the archive hook's Bearer token rides
@@ -3576,7 +3547,6 @@ extension EnterpriseHardeningTests {
             .init(name: "testEmbeddingsCardsCannotCarryChatToolFlags") { try $0.testEmbeddingsCardsCannotCarryChatToolFlags() },
             .init(name: "testChatErrorTextIsCopyable") { try $0.testChatErrorTextIsCopyable() },
             .init(name: "testGemmaEqualizesMixedKVTypes") { try await $0.testGemmaEqualizesMixedKVTypes() },
-            .init(name: "testLocalizerIsEnglishOnly") { try await $0.testLocalizerIsEnglishOnly() },
             .init(name: "testLocalSecretStoreLandsOwnerOnly") { try await $0.testLocalSecretStoreLandsOwnerOnly() },
             .init(name: "testEverySecretPathLandsOwnerOnly") { try await $0.testEverySecretPathLandsOwnerOnly() },
             .init(name: "testOwnerOnlyWriterCoversCreationAndLooseOverwrite") { try await $0.testOwnerOnlyWriterCoversCreationAndLooseOverwrite() },
@@ -4231,20 +4201,19 @@ final class ChatFailureSurfacingTests: CheckCase {
     /// placeholder becomes a visible failure note — and the surfaced error
     /// is non-empty, English, and names the file.
     func testFailedTranscriptionKeepsTheAttachmentAndNamesTheFile() {
-        let loc = Localizer()
         let id = UUID()
         let attachments = FailedTranscriptionDisposition.settle(
             [ChatAttachment(id: id, name: "meeting.m4a",
                             content: "(transcribing locally with Whisper.cpp…)")],
-            attachmentID: id, loc: loc)
+            attachmentID: id)
         let errorLine = FailedTranscriptionDisposition.errorLine(naming: "meeting.m4a",
-                                                                 after: nil, loc: loc)
+                                                                 after: nil)
 
         XCTAssertEqual(attachments.count, 1, "a failed transcription must keep the attachment")
         XCTAssertEqual(attachments.first?.id, id, "the kept chip is the user's file")
         XCTAssertEqual(attachments.first?.content, "(couldn't transcribe it locally)",
                        "the transcribing placeholder becomes a visible failure note")
-        XCTAssertFalse(errorLine.isEmpty, "the localized error is non-empty")
+        XCTAssertFalse(errorLine.isEmpty, "the error is non-empty")
         XCTAssertTrue(errorLine.contains("meeting.m4a"), "the error names the file")
         XCTAssertTrue(errorLine.allSatisfy { $0.isASCII },
                       "product doctrine: new user-facing strings are English-only")
@@ -4254,7 +4223,7 @@ final class ChatFailureSurfacingTests: CheckCase {
     /// join shape — never replaces what the operator was already told.
     func testFailedTranscriptionErrorJoinsPriorAttachErrors() {
         let joined = FailedTranscriptionDisposition.errorLine(
-            naming: "clip.mov", after: "demo.wav: local transcription failed", loc: Localizer())
+            naming: "clip.mov", after: "demo.wav: local transcription failed")
         XCTAssertTrue(joined.hasPrefix("demo.wav: local transcription failed\n"))
         XCTAssertTrue(joined.contains("clip.mov"))
     }

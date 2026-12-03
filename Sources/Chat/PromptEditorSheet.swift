@@ -6,7 +6,6 @@ import SwiftUI
 
 /// Shared editor for project and per-conversation system prompts.
 struct PromptEditorSheet: View {
-    @EnvironmentObject var loc: Localizer
     @Environment(\.dismiss) private var dismiss
     let title: String
     let hint: String
@@ -23,8 +22,7 @@ struct PromptEditorSheet: View {
                     Text(title)
                         .font(.title3.weight(.semibold))
                         .lineLimit(2)
-                    Text(loc.t("Instrucciones para esta parte del chat.",
-                               "Instructions for this part of Chat."))
+                    Text("Instructions for this part of Chat.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -56,10 +54,10 @@ struct PromptEditorSheet: View {
 
             HStack(spacing: 10) {
                 Spacer()
-                Button(loc.t("Cancelar", "Cancel")) { dismiss() }
+                Button("Cancel") { dismiss() }
                     .glassButton()
                     .keyboardShortcut(.cancelAction)
-                Button(loc.t("Guardar", "Save"), systemImage: "checkmark") {
+                Button("Save", systemImage: "checkmark") {
                     onSave(text)
                     dismiss()
                 }

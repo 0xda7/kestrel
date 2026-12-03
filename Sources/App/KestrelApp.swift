@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Anything the archive hook could not deliver last run is still on disk.
         MemoryArchiveHook.resume()
-        // The system default tooltip delay (~1.5 s) makes the bilingual .help
+        // The system default tooltip delay (~1.5 s) makes the .help
         // hints feel broken; show them promptly.
         UserDefaults.standard.set(400, forKey: "NSInitialToolTipDelay")
 
@@ -85,7 +85,6 @@ enum LegacyLaunchHeals {
 public struct KestrelApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     private let obj = AppObjects.shared
-    @ObservedObject private var loc = AppObjects.shared.loc
     @AppStorage(SettingsKeys.menuBarIcon) private var menuBarIcon = true
 
     public init() {
@@ -114,26 +113,26 @@ public struct KestrelApp: App {
     /// undiscoverable and scene-local; they are AppStorage, so a command reaches them.
     @CommandsBuilder private var appCommands: some Commands {
         CommandGroup(after: .toolbar) {
-            Button(loc.t("Aumentar el texto del chat", "Increase chat text")) {
+            Button("Increase chat text") {
                 setFontScale(chatFontScale + ChatFont.step)
             }
             .keyboardShortcut("+", modifiers: .command)
-            Button(loc.t("Reducir el texto del chat", "Decrease chat text")) {
+            Button("Decrease chat text") {
                 setFontScale(chatFontScale - ChatFont.step)
             }
             .keyboardShortcut("-", modifiers: .command)
-            Button(loc.t("Tamaño original del texto", "Actual chat text size")) {
+            Button("Actual chat text size") {
                 setFontScale(1)
             }
             .keyboardShortcut("0", modifiers: .command)
             Divider()
         }
         CommandGroup(replacing: .help) {
-            Button(loc.t("Documentación de Kestrel", "Kestrel documentation")) {
+            Button("Kestrel documentation") {
                 obj.control.section = .docs
                 openWindow(id: "control")
             }
-            Button(loc.t("Reportar un problema", "Report an issue")) {
+            Button("Report an issue") {
                 NSWorkspace.shared.open(URL(string: AppInfo.issuesURL)!)
             }
         }
@@ -152,7 +151,6 @@ public struct KestrelApp: App {
                 .environmentObject(obj.manager)
                 .environmentObject(obj.models)
                 .environmentObject(obj.vram)
-                .environmentObject(loc)
                 .environmentObject(obj.bench)
                 .environmentObject(obj.search)
                 .environmentObject(obj.profiles)
@@ -171,14 +169,13 @@ public struct KestrelApp: App {
         .windowToolbarStyle(.unifiedCompact)
         .commands { appCommands }
 
-        Window(loc.t("Configuración", "Configuration"), id: "control") {
+        Window("Configuration", id: "control") {
             ControlPanelView()
                 .tint(AppTheme.accent(appAccentRaw))
                 .environmentObject(obj.server)
                 .environmentObject(obj.manager)
                 .environmentObject(obj.models)
                 .environmentObject(obj.vram)
-                .environmentObject(loc)
                 .environmentObject(obj.bench)
                 .environmentObject(obj.search)
                 .environmentObject(obj.profiles)
@@ -195,10 +192,9 @@ public struct KestrelApp: App {
             MenuBarView()
                 .environmentObject(obj.server)
                 .environmentObject(obj.manager)
-                .environmentObject(loc)
                 .environmentObject(obj.vram)
         } label: {
-            MenuBarLabel(server: obj.server, vram: obj.vram, loc: obj.loc)
+            MenuBarLabel(server: obj.server, vram: obj.vram)
         }
         .menuBarExtraStyle(.window)
     }
@@ -208,7 +204,6 @@ public struct KestrelApp: App {
 /// VRAM bars and per-server controls (a native menu only renders text/buttons).
 struct MenuBarView: View {
     @EnvironmentObject var manager: ServerManager
-    @EnvironmentObject var loc: Localizer
     @EnvironmentObject var vram: VRAMMonitor
     @AppStorage(SettingsKeys.menuBarGPU) private var menuBarGPU = "panel"
 
@@ -217,7 +212,7 @@ struct MenuBarView: View {
             // Every server, primary first, each with its own start/stop + networking.
             ForEach(Array(manager.servers.enumerated()), id: \.element.id) { i, c in
                 if i > 0 { Divider() }
-                MenuServerRow(c: c, isPrimary: i == 0).environmentObject(manager).environmentObject(loc)
+                MenuServerRow(c: c, isPrimary: i == 0).environmentObject(manager)
             }
 
             if menuBarGPU == "panel" && !vram.gpus.isEmpty {
@@ -228,12 +223,12 @@ struct MenuBarView: View {
             Divider()
 
             HStack {
-                Button(loc.t("Abrir Kestrel", "Open Kestrel")) {
+                Button("Open Kestrel") {
                     NSApp.activate(ignoringOtherApps: true)
                     NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
                 }
                 Spacer()
-                Button(loc.t("Salir", "Quit")) { NSApp.terminate(nil) }
+                Button("Quit") { NSApp.terminate(nil) }
             }
         }
         .padding(14)
@@ -242,7 +237,7 @@ struct MenuBarView: View {
 
     private var gpuSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(loc.t("GPUs", "GPUs")).font(.caption).foregroundStyle(.secondary)
+            Text("GPUs").font(.caption).foregroundStyle(.secondary)
             ForEach(vram.gpus) { g in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -263,7 +258,6 @@ struct MenuServerRow: View {
     @ObservedObject var c: ServerController
     let isPrimary: Bool
     @EnvironmentObject var manager: ServerManager
-    @EnvironmentObject var loc: Localizer
     @AppStorage(SettingsKeys.localNetworkDiscovery) private var globalDiscover = false
 
     private var running: Bool { c.state == .running || c.state == .starting }
@@ -284,7 +278,7 @@ struct MenuServerRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Circle().fill(dotColor).frame(width: 7, height: 7)
-                Text(isPrimary ? loc.t("Servidor", "Server") : c.name)
+                Text(isPrimary ? "Server" : c.name)
                     .font(.subheadline.weight(.medium)).lineLimit(1)
                 if c.state == .running, let tg = c.genSpeed {
                     Text(String(format: "%.1f t/s", tg))
@@ -295,9 +289,9 @@ struct MenuServerRow: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: "wifi").font(.caption2).foregroundStyle(.secondary)
-                Text(loc.t("Descubrible en red", "Discoverable")).font(.caption).foregroundStyle(.secondary)
+                Text("Discoverable").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Toggle(loc.t("Descubrible en red", "Discoverable"), isOn: discoverBinding)
+                Toggle("Discoverable", isOn: discoverBinding)
                     .labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }
         }
@@ -306,10 +300,10 @@ struct MenuServerRow: View {
     @ViewBuilder private var actions: some View {
         if running {
             ServerWebUIButton(server: c).controlSize(.small)
-            Button(loc.t("Detener", "Stop")) { c.stop() }.controlSize(.small)
+            Button("Stop") { c.stop() }.controlSize(.small)
         } else {
             ServerWebUIButton(server: c).controlSize(.small)
-            Button(loc.t("Iniciar", "Start")) {
+            Button("Start") {
                 c.start(isPrimary ? .fromDefaults() : c.effectiveSettings())
             }
             .controlSize(.small).disabled(!hasModel)

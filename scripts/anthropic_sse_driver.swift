@@ -28,7 +28,7 @@ enum ChatStore {
             return message
         }
         if let message = error as? String, !message.isEmpty { return message }
-        return "El motor interrumpió la respuesta / the engine interrupted the response"
+        return "The engine interrupted the response"
     }
 }
 
