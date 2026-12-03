@@ -3,6 +3,21 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.7] - 2026-12-03
+
+LFM3 (`lfm3`) engine support and native tool-calling profile.
+
+### Added
+
+- **LFM3 engine support (`patches/llama/0103-lfm3.patch`)**:
+  added `LLM_ARCH_LFM3` (`src/models/lfm3.cpp` plus arch/model registry hooks,
+  hybrid-ISWA sliding-window + SWA RoPE base, shortconv partial rollback, per-layer
+  attn gates, sandwich post-norms, and Metal norm-fusion residual order) onto
+  Kestrel's vendored `llama.cpp` engine (`13 of 13` patches clean).
+- **LFM3 Merlin profile (`ProfileStore`)**:
+  added `lfm3` detection and `.nativeTools` + `sparkReasoningFloor` profile for
+  `<think>` reasoning and Qwen3-Coder XML tool-calling templates.
+
 ## [0.93.6] - 2026-12-03
 
 Inkling 2 (`inkling2` / `inkling2_loop`) engine support, tool-calling compatibility, and automatic capability cache invalidation.

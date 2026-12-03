@@ -11,7 +11,7 @@ identifiers:
 repository-code: "https://github.com/0xda7/kestrel"
 url: "https://northlatchlabs.com/kestrel"
 license: GPL-3.0-or-later
-version: "0.93.6"
+version: "0.93.7"
 date-released: '2026-12-03'
 keywords:
   - large language models
