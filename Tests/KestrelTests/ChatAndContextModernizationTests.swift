@@ -389,6 +389,17 @@ final class ChatAndContextModernizationTests: CheckCase {
         """
         XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: inklingTemplate))
     }
+
+    func testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor() {
+        XCTAssertEqual(
+            MerlinProfileStore.detectFamily(modelName: "LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf"),
+            "lfm3"
+        )
+        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf")
+        XCTAssertEqual(profile.family, "lfm3")
+        XCTAssertEqual(profile.toolCallMode, .nativeTools)
+        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -411,5 +422,6 @@ extension ChatAndContextModernizationTests {
             .init(name: "testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor") { $0.testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor() },
             .init(name: "testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges") { try $0.testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges() },
             .init(name: "testInklingTemplateSpeaksNativeToolCalls") { $0.testInklingTemplateSpeaksNativeToolCalls() },
+            .init(name: "testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
         ])
 }

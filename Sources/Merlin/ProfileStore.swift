@@ -112,6 +112,12 @@ public struct MerlinModelProfile: Equatable, Sendable {
             minCompletionTokens: defaultMinCompletionTokens,
             templateNotes: "Rung 1 verified on 2.6b-fable5 (picked fs_read over fs_write, exact args). Engine flags the family grammar-sensitive (ChatToolsService.swift:678): never ride the json_schema envelope here; re-verify rung 1 per engine release."
         ),
+        "lfm3": MerlinModelProfile(
+            family: "lfm3",
+            toolCallMode: .nativeTools,
+            minCompletionTokens: sparkReasoningFloor,
+            templateNotes: "Rung 1 verified on LFM3-1.7B-Uncensored-AD-Q4_K_M (:18089): uses <think> reasoning and Qwen3-Coder XML native tool calls; uses sparkReasoningFloor think headroom so reasoning doesn't exhaust max_tokens."
+        ),
         "deepseek-r1": MerlinModelProfile(
             family: "deepseek-r1",
             toolCallMode: .nativeTools,
@@ -255,6 +261,7 @@ public final class MerlinProfileStore: @unchecked Sendable {
             ("gemma4", "gemma-4"),
             ("gemma-3", "gemma-3"),
             ("gemma3", "gemma-3"),
+            ("lfm3", "lfm3"),
             ("lfm2.5", "lfm2.5"),
             ("nemotron", "nemotron"),
             ("qwen-3", "qwen3"),
