@@ -361,6 +361,34 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(profile.toolCallMode, .nativeTools)
         XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
     }
+
+    func testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-arch-cache-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let engineURL = tmpDir.appendingPathComponent("llama-server")
+        let modelPath = tmpDir.appendingPathComponent("Inkling-2-Mini-UD-IQ1_S.gguf").path
+        let savedList = SettingsNumericCoercion.stringArray(SettingsKeys.unsupportedArchModels)
+        defer { UserDefaults.standard.set(savedList, forKey: SettingsKeys.unsupportedArchModels) }
+
+        try Data("v1".utf8).write(to: engineURL)
+        ServerSettings.recordUnsupportedArchitecture(model: modelPath, engine: engineURL.path)
+        XCTAssertTrue(ServerSettings.isUnsupportedArchitecture(model: modelPath, engine: engineURL.path))
+
+        // Rebuilding the engine binary (changed byte count) must invalidate the cached refusal.
+        try Data("v2-inkling2".utf8).write(to: engineURL)
+        XCTAssertFalse(ServerSettings.isUnsupportedArchitecture(model: modelPath, engine: engineURL.path))
+    }
+
+    func testInklingTemplateSpeaksNativeToolCalls() {
+        let inklingTemplate = """
+        <|start_prompt|><|message_user|><|content_image|><|content_text|>hi<|end_message|>
+        <|message_assistant|><|content_tool_json|>{"name": "fn", "args": {}}<|end_message|>
+        """
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: inklingTemplate))
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -381,5 +409,7 @@ extension ChatAndContextModernizationTests {
             .init(name: "testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500") { try $0.testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500() },
             .init(name: "testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
             .init(name: "testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor") { $0.testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor() },
+            .init(name: "testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges") { try $0.testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges() },
+            .init(name: "testInklingTemplateSpeaksNativeToolCalls") { $0.testInklingTemplateSpeaksNativeToolCalls() },
         ])
 }

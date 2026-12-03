@@ -694,7 +694,13 @@ extension ServerSettings {
     }
 
     private static func unsupportedArchPairKey(model: String, engine: String) -> String {
-        model + "\u{1}" + engine
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: engine),
+              let size = attrs[.size] as? NSNumber,
+              let mtime = attrs[.modificationDate] as? Date else {
+            return model + "\u{1}" + engine
+        }
+        let mtimeUs = Int64((mtime.timeIntervalSince1970 * 1_000_000).rounded())
+        return "\(model)\u{1}\(engine)\u{1}\(size.uint64Value)\u{1}\(mtimeUs)"
     }
 
     nonisolated static func extraArgs(forModel path: String) -> String {

@@ -127,6 +127,10 @@ enum EngineToolTemplate {
             || (template.contains("<|role_sep|>") && template.contains("<|message_sep|>") && !template.contains("<|function_call|>")) {
             return true
         }
+        // Inkling 2 / Inkling 2 Mini (dedicated C++ chat PEG parser: is_inkling_template)
+        if template.contains("<|message_user|>") && template.contains("<|content_image|>") {
+            return true
+        }
         // Llama 3.1 / 3.2 / 3.3 built-in/custom tool call tag
         if template.contains("<|python_tag|>") { return true }
         return false

@@ -1,0 +1,2915 @@
+diff --git a/common/chat.cpp b/common/chat.cpp
+index c36946bcb..02ff7ea08 100644
+--- a/common/chat.cpp
++++ b/common/chat.cpp
+@@ -1394,16 +1394,22 @@ static common_chat_params_init_fn common_chat_template_detect_params_init(const
+         src.find("<function=") != std::string::npos &&
+         src.find("<parameter=") != std::string::npos &&
+         // Exclude models that don't use \n between tags
+         src.find("'<tool_call><function=' ~ tool_call.name ~ '>'") == std::string::npos) {
+         LOG_DBG("Using specialized template: Qwen3-Coder\n");
+         return common_chat_params_init_qwen3_coder;
+     }
+ 
++    // Inkling 1 and 2
++    if (is_inkling_template(src)) {
++        LOG_DBG("Using specialized template: Inkling\n");
++        return common_chat_params_init_inkling;
++    }
++
+     return nullptr;
+ }
+ 
+ common_chat_template::common_chat_template(const std::string & src, const std::string & bos_token, const std::string & eos_token) {
+     jinja::lexer lexer;
+     auto lexer_res = lexer.tokenize(src);
+     this->prog = jinja::parse_from_tokens(lexer_res);
+ 
+diff --git a/common/jinja/value.cpp b/common/jinja/value.cpp
+index 6edd8b96f..7cd80de08 100644
+--- a/common/jinja/value.cpp
++++ b/common/jinja/value.cpp
+@@ -249,24 +249,22 @@ static value tojson(const func_args & args) {
+     if (args.ctx.is_get_stats) {
+         // mark as used (recursively) for stats
+         auto val_input = args.get_pos(0);
+         value_t::stats_t::mark_used(const_cast<value&>(val_input), true);
+     }
+     if (is_val<value_int>(val_indent)) {
+         indent = static_cast<int>(val_indent->as_int());
+     }
+-    if (val_sort->as_bool()) { // undefined == false
+-        throw not_implemented_exception("tojson sort_keys=true not implemented");
+-    }
++    const bool sort_keys = val_sort->as_bool(); // undefined == false
+     const bool ensure_ascii = val_ascii->as_bool(); // undefined == false
+     auto separators = (is_val<value_array>(val_separators) ? val_separators : mk_val<value_array>())->as_array();
+     std::string item_sep = separators.size() > 0 ? separators[0]->as_string().str() : (indent < 0 ? ", " : ",");
+     std::string key_sep = separators.size() > 1 ? separators[1]->as_string().str() : ": ";
+-    std::string json_str = value_to_json(args.get_pos(0), indent, item_sep, key_sep);
++    std::string json_str = value_to_json(args.get_pos(0), indent, item_sep, key_sep, sort_keys);
+     if (ensure_ascii) {
+         json_str = json_ensure_ascii_preserving_format(json_str);
+     }
+     return mk_val<value_string>(json_str);
+ }
+ 
+ static value & get_attribute(const value & val, const value & attr, value & default_val) {
+     if (!attr->is_undefined()) {
+@@ -1514,17 +1512,17 @@ void global_from_json(context & ctx, const common_json & json_obj, bool mark_inp
+     for (auto it = json_obj.begin(); it != json_obj.end(); ++it) {
+         JJ_DEBUG("global_from_json: setting key '%s'", it.key().c_str());
+         ctx.set_val(it.key(), from_json(it.value(), mark_input));
+     }
+ }
+ 
+ // recursively convert value to JSON string
+ // TODO: avoid circular references
+-static void value_to_json_internal(std::ostringstream & oss, const value & val, int curr_lvl, int indent, const std::string_view item_sep, const std::string_view key_sep) {
++static void value_to_json_internal(std::ostringstream & oss, const value & val, int curr_lvl, int indent, const std::string_view item_sep, const std::string_view key_sep, bool sort_keys) {
+     auto indent_str = [indent, curr_lvl]() -> std::string {
+         return (indent > 0) ? std::string(curr_lvl * indent, ' ') : "";
+     };
+     auto newline = [indent]() -> std::string {
+         return (indent >= 0) ? "\n" : "";
+     };
+ 
+     if (is_val<value_none>(val) || val->is_undefined()) {
+@@ -1559,53 +1557,62 @@ static void value_to_json_internal(std::ostringstream & oss, const value & val,
+         oss << "\"";
+     } else if (is_val<value_array>(val)) {
+         const auto & arr = val->as_array();
+         oss << "[";
+         if (!arr.empty()) {
+             oss << newline();
+             for (size_t i = 0; i < arr.size(); ++i) {
+                 oss << indent_str() << (indent > 0 ? std::string(indent, ' ') : "");
+-                value_to_json_internal(oss, arr[i], curr_lvl + 1, indent, item_sep, key_sep);
++                value_to_json_internal(oss, arr[i], curr_lvl + 1, indent, item_sep, key_sep, sort_keys);
+                 if (i < arr.size() - 1) {
+                     oss << item_sep;
+                 }
+                 oss << newline();
+             }
+             oss << indent_str();
+         }
+         oss << "]";
+     } else if (is_val<value_object>(val)) {
+         const auto & obj = val->as_ordered_object(); // IMPORTANT: need to keep exact order
++        std::vector<std::pair<std::string, value>> items;
++        items.reserve(obj.size());
++        for (const auto & pair : obj) {
++            items.emplace_back(pair.first->as_string().str(), pair.second);
++        }
++        if (sort_keys) {
++            // same order as python json.dumps(sort_keys=True): utf-8 byte order is code point order
++            std::stable_sort(items.begin(), items.end(), [](const auto & a, const auto & b) { return a.first < b.first; });
++        }
+         oss << "{";
+-        if (!obj.empty()) {
++        if (!items.empty()) {
+             oss << newline();
+             size_t i = 0;
+-            for (const auto & pair : obj) {
++            for (const auto & [key, item] : items) {
+                 oss << indent_str() << (indent > 0 ? std::string(indent, ' ') : "");
+-                value_to_json_internal(oss, mk_val<value_string>(pair.first->as_string().str()), curr_lvl + 1, indent, item_sep, key_sep);
++                value_to_json_internal(oss, mk_val<value_string>(key), curr_lvl + 1, indent, item_sep, key_sep, sort_keys);
+                 oss << key_sep;
+-                value_to_json_internal(oss, pair.second, curr_lvl + 1, indent, item_sep, key_sep);
+-                if (i < obj.size() - 1) {
++                value_to_json_internal(oss, item, curr_lvl + 1, indent, item_sep, key_sep, sort_keys);
++                if (i < items.size() - 1) {
+                     oss << item_sep;
+                 }
+                 oss << newline();
+                 ++i;
+             }
+             oss << indent_str();
+         }
+         oss << "}";
+     } else {
+         oss << "null";
+     }
+ }
+ 
+-std::string value_to_json(const value & val, int indent, const std::string_view item_sep, const std::string_view key_sep) {
++std::string value_to_json(const value & val, int indent, const std::string_view item_sep, const std::string_view key_sep, bool sort_keys) {
+     std::ostringstream oss;
+-    value_to_json_internal(oss, val, 0, indent, item_sep, key_sep);
++    value_to_json_internal(oss, val, 0, indent, item_sep, key_sep, sort_keys);
+     JJ_DEBUG("value_to_json: result=%s", oss.str().c_str());
+     return oss.str();
+ }
+ 
+ // TODO: avoid circular references
+ std::string value_to_string_repr(const value & val) {
+     if (is_val<value_string>(val)) {
+         const std::string val_str = val->as_string().str();
+diff --git a/common/jinja/value.h b/common/jinja/value.h
+index 142943dfd..46a476968 100644
+--- a/common/jinja/value.h
++++ b/common/jinja/value.h
+@@ -172,17 +172,17 @@ protected:
+ };
+ 
+ //
+ // utils
+ //
+ 
+ const func_builtins & global_builtins();
+ 
+-std::string value_to_json(const value & val, int indent = -1, const std::string_view item_sep = ", ", const std::string_view key_sep = ": ");
++std::string value_to_json(const value & val, int indent = -1, const std::string_view item_sep = ", ", const std::string_view key_sep = ": ", bool sort_keys = false);
+ 
+ // Note: only used for debugging purposes
+ std::string value_to_string_repr(const value & val);
+ 
+ struct not_implemented_exception : public std::runtime_error {
+     not_implemented_exception(const std::string & msg) : std::runtime_error("NotImplemented: " + msg) {}
+ };
+ 
+diff --git a/common/parsers/inkling.cpp b/common/parsers/inkling.cpp
+new file mode 100644
+index 000000000..9c30cdb87
+--- /dev/null
++++ b/common/parsers/inkling.cpp
+@@ -0,0 +1,165 @@
++#include "parsers.h"
++
++bool is_inkling_template(const std::string & src) {
++    return src.find("<|message_user|>") != std::string::npos &&
++           src.find("<|content_image|>") != std::string::npos;
++}
++
++// the template makes one message block per content part, but a media marker comes inside the text of a message
++// <header><|content_text|>{media}text<|end_message|> --> <header>{media}<|end_message|><header><|content_text|>text<|end_message|>
++static void inkling_split_media(common_chat_prompt & prompt) {
++    const std::string TEXT      = "<|content_text|>";
++    const std::string END       = "<|end_message|>";
++    const std::string MEDIA_BEG = "<__media_";
++    const std::string MEDIA_END = "__>";
++
++    std::vector<common_chat_prompt_part> out;
++    for (size_t i = 0; i < prompt.parts.size(); i++) {
++        const auto & part = prompt.parts[i];
++        const bool in_text_block = part.is_input && part.text.find(MEDIA_BEG) != std::string::npos &&
++            !out.empty() && !out.back().is_input && string_ends_with(out.back().text, TEXT) &&
++            i + 1 < prompt.parts.size() && !prompt.parts[i + 1].is_input && string_starts_with(prompt.parts[i + 1].text, END);
++        const size_t header_pos = in_text_block ? out.back().text.rfind("<|message_") : std::string::npos;
++        if (header_pos == std::string::npos) {
++            out.push_back(part);
++            continue;
++        }
++        const std::string header = out.back().text.substr(header_pos, out.back().text.size() - TEXT.size() - header_pos);
++
++        std::string rest = part.text;
++        for (bool first = true; !rest.empty(); first = false) {
++            const size_t beg      = rest.find(MEDIA_BEG);
++            const size_t end      = beg == std::string::npos ? beg : rest.find(MEDIA_END, beg);
++            const bool   is_media = beg == 0 && end != std::string::npos;
++            const size_t len      = is_media ? end + MEDIA_END.size() : (end == std::string::npos ? rest.size() : beg);
++            if (!first) {
++                out.push_back({ END + header + (is_media ? "" : TEXT), false });
++            } else if (is_media) {
++                // mtmd opens the media block
++                out.back().text.resize(out.back().text.size() - TEXT.size());
++            }
++            out.push_back({ rest.substr(0, len), true });
++            rest.erase(0, len);
++        }
++    }
++    prompt.parts = std::move(out);
++}
++
++// Inkling 1 and 2 - the assistant turn is a list of blocks, all closed by <|end_message|>:
++//   <|message_model|><|content_thinking|>...<|end_message|>
++//   <|message_model|><|content_text|>...<|end_message|>
++//   <|message_model|>NAME<|content_invoke_tool_json|>{"name":"NAME","args":{...}}<|end_message|>
++common_chat_params common_chat_params_init_inkling(const common_chat_template &          tmpl,
++                                                   const autoparser::generation_params & inputs) {
++    common_chat_params data;
++
++    data.prompt            = common_chat_template_direct_apply_impl(tmpl, inputs);
++    data.generation_prompt = common_chat_template_generation_prompt_impl(tmpl, inputs);
++    data.format            = COMMON_CHAT_FORMAT_PEG_NATIVE;
++    data.supports_thinking = true;
++
++    inkling_split_media(data.prompt);
++
++    const std::string HEADER    = "<|message_model|>";
++    const std::string THINK     = "<|content_thinking|>";
++    const std::string TEXT      = "<|content_text|>";
++    const std::string TOOL_JSON = "<|content_invoke_tool_json|>";
++    const std::string END       = "<|end_message|>";
++
++    data.preserved_tokens = { HEADER, THINK, TEXT, TOOL_JSON, END };
++
++    data.thinking_start_tag = THINK;
++    data.thinking_end_tags  = { END };
++
++    data.message_delimiters = {
++        { COMMON_CHAT_ROLE_ASSISTANT, HEADER               },
++        { COMMON_CHAT_ROLE_USER,      "<|message_user|>"   },
++        { COMMON_CHAT_ROLE_SYSTEM,    "<|message_system|>" },
++        { COMMON_CHAT_ROLE_TOOL,      "<|message_tool|>"   },
++    };
++
++    if (inputs.has_continuation()) {
++        const auto & msg = inputs.continue_msg;
++
++        data.generation_prompt.clear();
++        if (!msg.reasoning_content.empty()) {
++            data.generation_prompt = HEADER + THINK + msg.reasoning_content;
++        }
++        if (inputs.continue_final_message == COMMON_CHAT_CONTINUATION_CONTENT) {
++            if (!data.generation_prompt.empty()) {
++                data.generation_prompt += END;
++            }
++            data.generation_prompt += HEADER + TEXT + msg.render_content();
++        }
++
++        data.prompt.append(data.generation_prompt);
++    }
++
++    auto has_tools           = inputs.tools.is_array() && !inputs.tools.empty();
++    auto has_response_format = !inputs.json_schema.is_null() && inputs.json_schema.is_object();
++    auto use_tools           = has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE;
++    auto extract_reasoning   = inputs.reasoning_format != COMMON_REASONING_FORMAT_NONE;
++
++    data.parser = build_chat_peg_parser([&](common_chat_peg_builder & p) {
++        auto header = p.literal(HEADER);
++        auto end    = p.literal(END);
++
++        auto think    = p.literal(THINK);
++        auto thinking = p.rule("thinking", extract_reasoning ? think + p.reasoning(p.until(END)) + end :
++                                                               p.atomic(p.content(think)) + p.content(p.until(END) + end));
++        auto text     = p.rule("text", p.literal(TEXT) + p.content(p.until(END)) + end);
++
++        if (has_response_format) {
++            auto response_format = p.rule("response-format", p.content(p.schema(p.json(), "response-format-schema", inputs.json_schema)));
++            return p.zero_or_more(header + thinking) + header + p.literal(TEXT) + response_format + end;
++        }
++
++        auto blocks = p.zero_or_more(header + (thinking | text));
++
++        if (!use_tools) {
++            return blocks;
++        }
++
++        auto tool_choice = p.choice();
++        foreach_function(inputs.tools, [&](size_t tool_index, const json & tool) {
++            const auto & function = tool.at("function");
++            std::string  name     = function.at("name");
++
++            auto open = p.tool_name(p.literal(name)) + p.literal(TOOL_JSON) + p.literal("{\"name\":" + json(name).dump() + ",\"args\":");
++            auto args = p.tool_args(p.json());
++
++            tool_choice |= p.rule("tool-" + std::to_string(tool_index), p.tool(p.tool_open(open) + args + p.tool_close(p.literal("}")) + end));
++        });
++
++        // tool calls are the last blocks of the turn
++        auto calls      = inputs.parallel_tool_calls ? tool_choice + p.zero_or_more(header + tool_choice) : tool_choice;
++        auto tool_calls = header + p.trigger_rule("tool-calls", calls);
++
++        if (inputs.tool_choice == COMMON_CHAT_TOOL_CHOICE_REQUIRED) {
++            return blocks + tool_calls;
++        }
++
++        return blocks + p.optional(tool_calls);
++    });
++
++    if (has_response_format || use_tools) {
++        data.grammar_lazy = !has_response_format && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_REQUIRED;
++        data.grammar      = build_grammar([&](const common_grammar_builder & builder) {
++            data.parser.build_grammar(builder, data.grammar_lazy);
++        });
++
++        if (data.grammar_lazy) {
++            // a header followed by text and not by a content token is a tool call, the grammar starts at the name
++            data.grammar_triggers = {
++                { COMMON_GRAMMAR_TRIGGER_TYPE_PATTERN, "<\\|message_model\\|>([^<])" },
++            };
++            // Inkling 1: the first header is in the generation prompt, and a lazy grammar does not get the prompt.
++            // an output that starts with no content token is a tool call. not for a continuation, it starts with text
++            if (!inputs.has_continuation()) {
++                data.grammar_triggers.push_back({ COMMON_GRAMMAR_TRIGGER_TYPE_PATTERN_FULL, "[^<]+" });
++            }
++        }
++    }
++
++    return data;
++}
+diff --git a/common/parsers/parsers.h b/common/parsers/parsers.h
+index 8f0a97ce3..140539279 100644
+--- a/common/parsers/parsers.h
++++ b/common/parsers/parsers.h
+@@ -36,16 +36,18 @@ std::string common_chat_template_generation_prompt_impl(
+     const common_chat_template & tmpl,
+     const autoparser::generation_params & inputs,
+     const std::optional<json> & messages_override = std::nullopt,
+     const std::optional<json> & tools_override = std::nullopt,
+     const std::optional<json> & additional_context = std::nullopt);
+ 
+ bool is_lfm2_template(const std::string & src);
+ 
++bool is_inkling_template(const std::string & src);
++
+ namespace workaround {
+ 
+ void convert_tool_responses_gemma4(json & messages);
+ 
+ }
+ 
+ common_chat_params common_chat_params_init_cohere2moe(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+@@ -54,16 +56,18 @@ common_chat_params common_chat_params_init_deepseek_v3_2(const common_chat_templ
+ common_chat_params common_chat_params_init_functionary_v3_2(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+ common_chat_params common_chat_params_init_gemma4(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+ common_chat_params common_chat_params_init_gigachat_v3(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+ common_chat_params common_chat_params_init_gpt_oss(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
++common_chat_params common_chat_params_init_inkling(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
++
+ common_chat_params common_chat_params_init_k2_horizon(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+ common_chat_params common_chat_params_init_kimi_k2(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+ common_chat_params common_chat_params_init_kimi_k3(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+ common_chat_params common_chat_params_init_ling3(const common_chat_template & tmpl, const autoparser::generation_params & inputs);
+ 
+diff --git a/common/parsers/sources.cmake b/common/parsers/sources.cmake
+index 152397074..a575718a8 100644
+--- a/common/parsers/sources.cmake
++++ b/common/parsers/sources.cmake
+@@ -4,16 +4,17 @@ set(LLAMA_CHAT_PARSERS_SOURCES
+     ${CMAKE_CURRENT_LIST_DIR}/parsers.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/parsers.h
+     ${CMAKE_CURRENT_LIST_DIR}/cohere2moe.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/deepseek.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/functionary-v3-2.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/gemma4.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/gigachat-v3.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/gpt-oss.cpp
++    ${CMAKE_CURRENT_LIST_DIR}/inkling.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/k2-horizon.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/kimi-k2.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/kimi-k3.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/ling3.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/lfm2.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/llm-jp-harmony.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/minicpm5.cpp
+     ${CMAKE_CURRENT_LIST_DIR}/minimax-m3.cpp
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index b06b5db31..0e10c90de 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1846,16 +1846,43 @@ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
+ static bool ggml_backend_sched_is_host_weight(const struct ggml_tensor * t) {
+     return t->buffer != NULL &&
+         ggml_backend_buffer_get_usage(t->buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS &&
+         ggml_backend_buffer_is_host(t->buffer);
+ }
+ 
+ static bool ggml_backend_sched_prefetch_init(ggml_backend_sched_t sched, ggml_backend_t split_backend, size_t size);
+ 
++static bool ggml_backend_sched_copy_used_after_split(
++        ggml_backend_sched_t sched,
++        const struct ggml_backend_sched_split * split,
++        const struct ggml_tensor * input_cpy) {
++    for (int i = 1; i < split->graph.n_nodes; i++) {
++        const struct ggml_tensor * n = split->graph.nodes[i];
++        for (int s = 0; s < GGML_MAX_SRC; s++) {
++            if (n->src[s] == input_cpy) {
++                return true;
++            }
++        }
++    }
++    const int split_idx = (int)(split - sched->splits);
++    for (int si = split_idx + 1; si < sched->n_splits; si++) {
++        const struct ggml_cgraph & g = sched->splits[si].graph;
++        for (int i = 0; i < g.n_nodes; i++) {
++            const struct ggml_tensor * n = g.nodes[i];
++            for (int s = 0; s < GGML_MAX_SRC; s++) {
++                if (n->src[s] == input_cpy) {
++                    return true;
++                }
++            }
++        }
++    }
++    return false;
++}
++
+ static void ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, struct ggml_tensor * input,
+         // kestrel: expert-prefetch and used-experts state, owned by the caller's split loop
+         int & split_prefetch_slot, ggml_tensor * & prefetch_input_cpy,
+         ggml_backend_buffer_t & prefetch_saved_buffer, void * & prefetch_saved_data,
+         std::vector<int32_t> & ids, std::vector<ggml_bitset_t> & used_ids, const ggml_tensor * & prev_ids_tensor) {
+     const int split_backend_id = split->backend_id;
+     ggml_backend_t split_backend = sched->backends[split_backend_id];
+     ggml_backend_t input_backend = ggml_backend_sched_get_tensor_backend(sched, input);
+@@ -1874,17 +1901,18 @@ static void ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+ 
+     // kestrel: with a large batch virtually every expert is used, so instead of waiting
+     // for the routing ids, upload the full tensor through the prefetch backend
+     // and let the copy overlap compute of the previous split
+     if (sched->prefetch_experts && !sched->callback_eval && split_prefetch_slot == -1 && split->graph.n_nodes > 0) {
+         ggml_tensor * node = split->graph.nodes[0];
+         if (ggml_backend_buffer_get_usage(input->buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS &&
+             ggml_backend_buffer_is_host(input->buffer) &&
+-            node->op == GGML_OP_MUL_MAT_ID && node->src[0] == input_cpy) {
++            node->op == GGML_OP_MUL_MAT_ID && node->src[0] == input_cpy &&
++            !ggml_backend_sched_copy_used_after_split(sched, split, input_cpy)) {
+             const ggml_tensor * ids_t = node->src[2];
+             const int64_t n_expert = input->ne[2];
+             if (ids_t->ne[0]*ids_t->ne[1] >= 2*n_expert &&
+                 ggml_backend_sched_prefetch_init(sched, split_backend, ggml_nbytes(input))) {
+                 const int slot = sched->prefetch_cur;
+                 sched->prefetch_cur = (sched->prefetch_cur + 1) % sched->prefetch_n_slots;
+                 // wait for the previous user of this slot to finish computing
+                 if (sched->prefetch_used[slot]) {
+@@ -1917,17 +1945,19 @@ static void ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+     if (sched->callback_copy != NULL && ggml_backend_sched_is_host_weight(input) &&
+         sched->callback_copy(split_backend, input, input_cpy, &split->graph, sched->callback_copy_user_data)) {
+         return;
+     }
+ 
+     // kestrel: when offloading MoE weights, we can reduce the amount of data copied by copying only the experts that are used
+     {
+         ggml_tensor * node = split->graph.n_nodes > 0 ? split->graph.nodes[0] : nullptr;
+-        if (node &&
++        if (sched->callback_copy == NULL &&
++            node &&
++            !ggml_backend_sched_copy_used_after_split(sched, split, input_cpy) &&
+             ggml_backend_buffer_get_usage(input->buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS &&
+             ggml_backend_buffer_is_host(input->buffer) && (
+             (node->src[0] == input_cpy && node->op == GGML_OP_MUL_MAT_ID)
+             //|| (node->src[1] == input_cpy && node->op == GGML_OP_ADD_ID) /* GGML_OP_ADD_ID weights are small and not worth splitting */
+             )) {
+ 
+             const int64_t n_expert   = node->op == GGML_OP_MUL_MAT_ID ? input->ne[2] : input->ne[1];
+             const size_t expert_size = node->op == GGML_OP_MUL_MAT_ID ? input->nb[2] : input->nb[1];
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 55323095f..dfee76a9e 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -4890,94 +4890,100 @@ void ggml_compute_forward_out_prod(
+ // ggml_compute_forward_scale
+ 
+ static void ggml_compute_forward_scale_f32(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
+ 
+     const ggml_tensor * src0 = dst->src[0];
+ 
+-    GGML_ASSERT(ggml_is_contiguous(src0));
+-    GGML_ASSERT(ggml_is_contiguous(dst));
++    GGML_ASSERT(ggml_is_contiguous_rows(src0));
++    GGML_ASSERT(ggml_is_contiguous_rows(dst));
+     GGML_ASSERT(ggml_are_same_shape(src0, dst));
+ 
+     float s; // scale factor
+     float b; // bias
+ 
+     memcpy(&s, (float *) dst->op_params + 0, sizeof(float));
+     memcpy(&b, (float *) dst->op_params + 1, sizeof(float));
+ 
+     const int ith = params->ith;
+     const int nth = params->nth;
+ 
+     const int nc = src0->ne[0];
+     const int nr = ggml_nrows(src0);
+ 
++    GGML_TENSOR_UNARY_OP_LOCALS
++
+     // rows per thread
+     const int dr = (nr + nth - 1)/nth;
+ 
+     // row range for this thread
+     const int ir0 = dr*ith;
+     const int ir1 = MIN(ir0 + dr, nr);
+ 
+-    const size_t nb01 = src0->nb[1];
++    for (int i = ir0; i < ir1; i++) {
++        const int64_t i1 = i % ne01;
++        const int64_t i2 = (i / ne01) % ne02;
++        const int64_t i3 = i / (ne01*ne02);
+ 
+-    const size_t nb1 = dst->nb[1];
++        float *       y = (float *)       ((char *) dst->data  + i1*nb1  + i2*nb2  + i3*nb3);
++        const float * x = (const float *) ((char *) src0->data + i1*nb01 + i2*nb02 + i3*nb03);
+ 
+-    if (b == 0.0f) {
+-        for (int i1 = ir0; i1 < ir1; i1++) {
++        if (b == 0.0f) {
+             if (dst->data != src0->data) {
+                 // src0 is same shape as dst => same indices
+                 // TODO: add x parameter to ggml_vec_scale_f32 and remove this memcpy
+-                memcpy((char *)dst->data + i1*nb1, (char *)src0->data + i1*nb01, nc * sizeof(float));
++                memcpy(y, x, nc * sizeof(float));
+             }
+-            ggml_vec_scale_f32(nc, (float *) ((char *) dst->data + i1*nb1), s);
+-        }
+-    } else {
+-        for (int i1 = ir0; i1 < ir1; i1++) {
+-            ggml_vec_mad1_f32(nc,
+-                (float *) ((char *) dst->data  + i1*nb1),
+-                (float *) ((char *) src0->data + i1*nb1),
+-                s, b);
++            ggml_vec_scale_f32(nc, y, s);
++        } else {
++            ggml_vec_mad1_f32(nc, y, x, s, b);
+         }
+     }
+ }
+ 
+ static void ggml_compute_forward_scale_bf16(
+         const ggml_compute_params * params,
+         ggml_tensor * dst) {
+ 
+     const ggml_tensor * src0 = dst->src[0];
+ 
+-    GGML_ASSERT(ggml_is_contiguous(src0));
+-    GGML_ASSERT(ggml_is_contiguous(dst));
++    GGML_ASSERT(ggml_is_contiguous_rows(src0));
++    GGML_ASSERT(ggml_is_contiguous_rows(dst));
+     GGML_ASSERT(ggml_are_same_shape(src0, dst));
+ 
+     float s; // scale factor
+     float b; // bias
+ 
+     memcpy(&s, (float *) dst->op_params + 0, sizeof(float));
+     memcpy(&b, (float *) dst->op_params + 1, sizeof(float));
+ 
+     const int ith = params->ith;
+     const int nth = params->nth;
+ 
+     const int nc = src0->ne[0];
+     const int nr = ggml_nrows(src0);
+ 
++    GGML_TENSOR_UNARY_OP_LOCALS
++
+     // rows per thread
+     const int dr = (nr + nth - 1)/nth;
+ 
+     // row range for this thread
+     const int ir0 = dr*ith;
+     const int ir1 = MIN(ir0 + dr, nr);
+ 
+-    for (int i1 = ir0; i1 < ir1; i1++) {
+-        const ggml_bf16_t * x = (const ggml_bf16_t *) ((const char *) src0->data + i1*src0->nb[1]);
+-        ggml_bf16_t       * y = (ggml_bf16_t *)       ((char *)       dst->data  + i1*dst->nb[1]);
++    for (int i = ir0; i < ir1; i++) {
++        const int64_t i1 = i % ne01;
++        const int64_t i2 = (i / ne01) % ne02;
++        const int64_t i3 = i / (ne01*ne02);
++
++        const ggml_bf16_t * x = (const ggml_bf16_t *) ((const char *) src0->data + i1*nb01 + i2*nb02 + i3*nb03);
++        ggml_bf16_t       * y = (ggml_bf16_t *)       ((char *)       dst->data  + i1*nb1  + i2*nb2  + i3*nb3);
+         for (int k = 0; k < nc; k++) {
+             y[k] = GGML_FP32_TO_BF16(s*GGML_BF16_TO_FP32(x[k]) + b);
+         }
+     }
+ }
+ 
+ void ggml_compute_forward_scale(
+         const ggml_compute_params * params,
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index 0aa6a04b2..a51b8cb5f 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -3527,17 +3527,17 @@ struct ggml_tensor * ggml_out_prod(
+ // ggml_scale
+ 
+ static struct ggml_tensor * ggml_scale_impl(
+         struct ggml_context * ctx,
+         struct ggml_tensor  * a,
+         float                 s,
+         float                 b,
+         bool                  inplace) {
+-    GGML_ASSERT(ggml_is_padded_1d(a));
++    GGML_ASSERT(ggml_is_contiguous_rows(a));
+ 
+     struct ggml_tensor * result = inplace ? ggml_view_tensor(ctx, a) : ggml_dup_tensor(ctx, a);
+ 
+     float params[2] = { s, b };
+     ggml_set_op_params(result, &params, sizeof(params));
+ 
+     result->op     = GGML_OP_SCALE;
+     result->src[0] = a;
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index 0dc4cc961..711497b80 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -158,16 +158,18 @@ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
+     { LLM_ARCH_KIMI_K3,          "kimi-k3"          },
+     { LLM_ARCH_GLM5_NEXT,        "glm5-next"        },
+     { LLM_ARCH_TALKIE,           "talkie"           },
+     { LLM_ARCH_MELLUM,           "mellum"           },
+     { LLM_ARCH_NANBEIGE,         "nanbeige"         },
+     { LLM_ARCH_QWEN3TTS,         "qwen3tts"         },
+     { LLM_ARCH_POCKETTTS,        "pockettts"        },
+     { LLM_ARCH_K2_HORIZON,       "k2-horizon"       },
++    { LLM_ARCH_INKLING2,         "inkling2"         },
++    { LLM_ARCH_INKLING2_LOOP,    "inkling2_loop"    },
+     { LLM_ARCH_UNKNOWN,          "(unknown)"        },
+ };
+ 
+ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+     { LLM_KV_GENERAL_TYPE,                           "general.type"                          },
+     { LLM_KV_GENERAL_ARCHITECTURE,                   "general.architecture"                  },
+     { LLM_KV_GENERAL_QUANTIZATION_VERSION,           "general.quantization_version"          },
+     { LLM_KV_GENERAL_ALIGNMENT,                      "general.alignment"                     },
+@@ -191,16 +193,17 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+     { LLM_KV_GENERAL_DESCRIPTION,                    "general.description"                   },
+     { LLM_KV_GENERAL_LICENSE,                        "general.license"                       },
+     { LLM_KV_GENERAL_SOURCE_URL,                     "general.source.url"                    },
+     { LLM_KV_GENERAL_SOURCE_HF_REPO,                 "general.source.huggingface.repository" },
+     { LLM_KV_GENERAL_TENSOR_EXTRA_NAME,              "general.tensor_extra.name"             },
+     { LLM_KV_GENERAL_TENSOR_EXTRA_PREC_A4,           "general.tensor_extra.prec_a4"          },
+ 
+     { LLM_KV_VOCAB_SIZE,                        "%s.vocab_size"                        },
++    { LLM_KV_VOCAB_SIZE_UNPADDED,               "%s.vocab_size_unpadded"               },
+     { LLM_KV_CONTEXT_LENGTH,                    "%s.context_length"                    },
+     { LLM_KV_EMBEDDING_LENGTH,                  "%s.embedding_length"                  },
+     { LLM_KV_EMBEDDING_LENGTH_OUT,              "%s.embedding_length_out"              },
+     { LLM_KV_EMBEDDING_LENGTH_PER_LAYER,        "%s.embedding_length_per_layer_input"  },
+     { LLM_KV_FEATURES_LENGTH,                   "%s.features_length"                   },
+     { LLM_KV_BLOCK_COUNT,                       "%s.block_count"                       },
+     { LLM_KV_LEADING_DENSE_BLOCK_COUNT,         "%s.leading_dense_block_count"         },
+     { LLM_KV_ATTN_RES_BLOCK_SIZE,               "%s.attn_res.block_size"               },
+@@ -253,16 +256,21 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+     { LLM_KV_INTERLEAVE_MOE_LAYER_STEP,         "%s.interleave_moe_layer_step"         },
+     { LLM_KV_FULL_ATTENTION_INTERVAL,           "%s.full_attention_interval"           },
+     { LLM_KV_NUM_LOOPS,                         "%s.num_loops"                         },
+     { LLM_KV_SKIP_LOOP_FINAL_NORM,              "%s.skip_loop_final_norm"              },
+     { LLM_KV_HRM_LAYERS_PER_STACK,              "%s.hrm.layers_per_stack"              },
+     { LLM_KV_HRM_H_CYCLES,                      "%s.hrm.h_cycles"                      },
+     { LLM_KV_HRM_L_CYCLES,                      "%s.hrm.l_cycles"                      },
+     { LLM_KV_HRM_PREFIX_LM,                     "%s.hrm.prefix_lm"                     },
++    { LLM_KV_LOOP_START,                        "%s.loop.start"                        },
++    { LLM_KV_LOOP_END,                          "%s.loop.end"                          },
++    { LLM_KV_LOOP_COUNT,                        "%s.loop.count"                        },
++    { LLM_KV_LOOP_GATE_RANK,                    "%s.loop.gate_rank"                    },
++    { LLM_KV_LOOP_VARYING,                      "%s.loop.varying"                      },
+ 
+     { LLM_KV_ATTENTION_HEAD_COUNT,                   "%s.attention.head_count"                   },
+     { LLM_KV_ATTENTION_HEAD_COUNT_KV,                "%s.attention.head_count_kv"                },
+     { LLM_KV_ATTENTION_MAX_ALIBI_BIAS,               "%s.attention.max_alibi_bias"               },
+     { LLM_KV_ATTENTION_CLAMP_KQV,                    "%s.attention.clamp_kqv"                    },
+     { LLM_KV_ATTENTION_KEY_LENGTH,                   "%s.attention.key_length"                   },
+     { LLM_KV_ATTENTION_VALUE_LENGTH,                 "%s.attention.value_length"                 },
+     { LLM_KV_ATTENTION_LAYERNORM_EPS,                "%s.attention.layer_norm_epsilon"           },
+@@ -304,16 +312,22 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+     { LLM_KV_ATTENTION_INDEXER_KPOOL,                "%s.attention.indexer.kpool"                },
+     { LLM_KV_ATTENTION_INDEXER_KPOOL_SELECT_TAIL,    "%s.attention.indexer.kpool_select_tail"    },
+     { LLM_KV_ATTENTION_OUTPUT_GROUP_COUNT,           "%s.attention.output_group_count"           },
+     { LLM_KV_ATTENTION_OUTPUT_LORA_RANK,             "%s.attention.output_lora_rank"             },
+     { LLM_KV_ATTENTION_COMPRESS_ROPE_FREQ_BASE,      "%s.attention.compress_rope_freq_base"      },
+     { LLM_KV_ATTENTION_COMPRESS_RATIOS,              "%s.attention.compress_ratios"              },
+     { LLM_KV_ATTENTION_SHARED_KV_LAYERS,             "%s.attention.shared_kv_layers"             },
+     { LLM_KV_ATTENTION_RECURRENT_LAYERS,             "%s.attention.recurrent_layers"             },
++    { LLM_KV_ATTENTION_RELATIVE_LENGTH,              "%s.attention.relative_length"              },
++    { LLM_KV_ATTENTION_RELATIVE_EXTENT,              "%s.attention.relative_extent"              },
++    { LLM_KV_ATTENTION_QK_CLIP,                      "%s.attention.qk_clip"                      },
++    { LLM_KV_ATTENTION_RELATIVE_CLIP,                "%s.attention.relative_clip"                },
++    { LLM_KV_ATTENTION_LOG_SCALE_FLOOR,              "%s.attention.log_scale_floor"              },
++    { LLM_KV_ATTENTION_LOG_SCALE_ALPHA,              "%s.attention.log_scale_alpha"              },
+ 
+     { LLM_KV_HYPER_CONNECTION_COUNT,                 "%s.hyper_connection.count"                 },
+     { LLM_KV_HYPER_CONNECTION_SINKHORN_ITERATIONS,   "%s.hyper_connection.sinkhorn_iterations"   },
+     { LLM_KV_HYPER_CONNECTION_EPSILON,               "%s.hyper_connection.epsilon"               },
+     { LLM_KV_HYPER_CONNECTION_MAGNITUDE,             "%s.hyper_connection.magnitude"             },
+     { LLM_KV_HYPER_CONNECTION_LOW_RANK,              "%s.hyper_connection.low_rank"              },
+ 
+     { LLM_KV_PLE_LAYERS,                             "%s.ple.layers"                             },
+@@ -459,16 +473,17 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+     { LLM_KV_TOKENIZER_SUFFIX_ID, "tokenizer.ggml.suffix_token_id" },
+     { LLM_KV_TOKENIZER_MIDDLE_ID, "tokenizer.ggml.middle_token_id" },
+ };
+ 
+ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
+     { LLM_TENSOR_TOKEN_EMBD,                             "token_embd" },
+     { LLM_TENSOR_OUTPUT_NORM,                            "output_norm" },
+     { LLM_TENSOR_OUTPUT_NORM_LFM2,                       "token_embd_norm" }, // fix for wrong tensor name
++    { LLM_TENSOR_OUTPUT_RES_QUERY,                       "output_res_query" },
+     { LLM_TENSOR_OUTPUT,                                 "output" },
+     { LLM_TENSOR_ROPE_FREQS,                             "rope_freqs" },
+     { LLM_TENSOR_HRM_Z_L_INIT,                           "hrm.z_l_init" },
+     { LLM_TENSOR_ATTN_NORM,                              "blk.%d.attn_norm" },
+     { LLM_TENSOR_ATTN_Q,                                 "blk.%d.attn_q" },
+     { LLM_TENSOR_ATTN_K,                                 "blk.%d.attn_k" },
+     { LLM_TENSOR_ATTN_V,                                 "blk.%d.attn_v" },
+     { LLM_TENSOR_ATTN_OUT,                               "blk.%d.attn_output" },
+@@ -484,27 +499,56 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
+     { LLM_TENSOR_FFN_GATE_EXPS,                          "blk.%d.ffn_gate_exps" },
+     { LLM_TENSOR_FFN_GATE_UP_EXPS,                       "blk.%d.ffn_gate_up_exps" },
+     { LLM_TENSOR_FFN_DOWN_EXPS,                          "blk.%d.ffn_down_exps" },
+     { LLM_TENSOR_FFN_UP_EXPS,                            "blk.%d.ffn_up_exps" },
+     { LLM_TENSOR_ATTN_POST_NORM,                         "blk.%d.post_attention_norm" },
+     { LLM_TENSOR_ATTN_Q_NORM,                            "blk.%d.attn_q_norm" },
+     { LLM_TENSOR_ATTN_K_NORM,                            "blk.%d.attn_k_norm" },
+     { LLM_TENSOR_ATTN_GATE,                              "blk.%d.attn_gate" },
++    { LLM_TENSOR_ATTN_REL,                               "blk.%d.attn_rel" },
++    { LLM_TENSOR_ATTN_REL_BIAS,                          "blk.%d.attn_rel_bias" },
++    { LLM_TENSOR_ATTN_Q_CLIP,                            "blk.%d.attn_q_clip" },
++    { LLM_TENSOR_ATTN_REL_CLIP,                          "blk.%d.attn_rel_clip" },
++    { LLM_TENSOR_ATTN_SINK_PROJ,                         "blk.%d.attn_sink_proj" },
++    { LLM_TENSOR_ATTN_Q_INP_NORM,                        "blk.%d.attn_q_inp_norm" },
++    { LLM_TENSOR_ATTN_K_INP_NORM,                        "blk.%d.attn_k_inp_norm" },
++    { LLM_TENSOR_ATTN_V_INP_NORM,                        "blk.%d.attn_v_inp_norm" },
++    { LLM_TENSOR_ATTN_K_CONV,                            "blk.%d.attn_k_conv" },
++    { LLM_TENSOR_ATTN_V_CONV,                            "blk.%d.attn_v_conv" },
++    { LLM_TENSOR_ATTN_K_CONV_PROJ,                       "blk.%d.attn_k_conv_proj" },
++    { LLM_TENSOR_ATTN_V_CONV_PROJ,                       "blk.%d.attn_v_conv_proj" },
++    { LLM_TENSOR_ATTN_POST_CONV,                         "blk.%d.attn_post_conv" },
++    { LLM_TENSOR_ATTN_RES_QUERY,                         "blk.%d.attn_res_query" },
+     { LLM_TENSOR_FFN_POST_NORM,                          "blk.%d.post_ffw_norm" },
+     { LLM_TENSOR_FFN_POST_NORM_1,                        "blk.%d.post_ffw_norm_1" },
+     { LLM_TENSOR_FFN_POST_NORM_2,                        "blk.%d.post_ffw_norm_2" },
+     { LLM_TENSOR_FFN_PRE_NORM_2,                         "blk.%d.pre_ffw_norm_2" },
+     { LLM_TENSOR_FFN_GATE_SHEXP,                         "blk.%d.ffn_gate_shexp" },
+     { LLM_TENSOR_FFN_UP_SHEXP,                           "blk.%d.ffn_up_shexp" },
+     { LLM_TENSOR_FFN_DOWN_SHEXP,                         "blk.%d.ffn_down_shexp" },
+     { LLM_TENSOR_FFN_EXP_PROBS_B,                        "blk.%d.exp_probs_b" },
+     { LLM_TENSOR_FFN_EXP_PROBS_B_VL,                     "blk.%d.exp_probs_b_vl" },
+     { LLM_TENSOR_FFN_LATENT_DOWN,                        "blk.%d.ffn_latent_down" },
+     { LLM_TENSOR_FFN_LATENT_UP,                          "blk.%d.ffn_latent_up" },
++    { LLM_TENSOR_FFN_POST_CONV,                          "blk.%d.ffn_post_conv" },
++    { LLM_TENSOR_FFN_RES_QUERY,                          "blk.%d.ffn_res_query" },
++    { LLM_TENSOR_LOOP_MSG_QUERY,                         "blk.%d.loop_msg_query" },
++    { LLM_TENSOR_LOOP_Q_CTRL_DOWN,                       "blk.%d.loop_q_ctrl_down" },
++    { LLM_TENSOR_LOOP_Q_CTRL_GAIN,                       "blk.%d.loop_q_ctrl_gain" },
++    { LLM_TENSOR_LOOP_Q_CTRL_FORGET,                     "blk.%d.loop_q_ctrl_forget" },
++    { LLM_TENSOR_LOOP_K_CTRL_DOWN,                       "blk.%d.loop_k_ctrl_down" },
++    { LLM_TENSOR_LOOP_K_CTRL_GAIN,                       "blk.%d.loop_k_ctrl_gain" },
++    { LLM_TENSOR_LOOP_K_CTRL_FORGET,                     "blk.%d.loop_k_ctrl_forget" },
++    { LLM_TENSOR_LOOP_V_CTRL_DOWN,                       "blk.%d.loop_v_ctrl_down" },
++    { LLM_TENSOR_LOOP_V_CTRL_GAIN,                       "blk.%d.loop_v_ctrl_gain" },
++    { LLM_TENSOR_LOOP_V_CTRL_FORGET,                     "blk.%d.loop_v_ctrl_forget" },
++    { LLM_TENSOR_LOOP_FFN_CTRL_DOWN,                     "blk.%d.loop_ffn_ctrl_down" },
++    { LLM_TENSOR_LOOP_FFN_CTRL_GAIN,                     "blk.%d.loop_ffn_ctrl_gain" },
++    { LLM_TENSOR_LOOP_FFN_CTRL_FORGET,                   "blk.%d.loop_ffn_ctrl_forget" },
+     { LLM_TENSOR_ATTN_NORM_2,                            "blk.%d.attn_norm_2" },
+     { LLM_TENSOR_ATTN_QKV,                               "blk.%d.attn_qkv" },
+     { LLM_TENSOR_LAYER_OUT_NORM,                         "blk.%d.layer_output_norm" },
+     { LLM_TENSOR_LAYER_OUT_SCALE,                        "blk.%d.layer_output_scale" },
+     { LLM_TENSOR_ATTN_OUT_NORM,                          "blk.%d.attn_output_norm" },
+     { LLM_TENSOR_POS_EMBD,                               "position_embd" },
+     { LLM_TENSOR_FFN_ACT,                                "blk.%d.ffn.act" },
+     { LLM_TENSOR_TOKEN_EMBD_NORM,                        "token_embd_norm" },
+@@ -798,28 +842,43 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
+     {LLM_TENSOR_DECISION_QUERY_NORM,        {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL}},
+     {LLM_TENSOR_DECISION_KEY,               {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_DECISION_QUERY,             {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_DECISION_OPTION_MLP,        {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_DECISION_QUERY_MLP,         {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_DENSE_2_OUT,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}}, // Dense layer output
+     {LLM_TENSOR_DENSE_3_OUT,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}}, // Dense layer output
+     {LLM_TENSOR_OUTPUT_NORM,                {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL}},
++    {LLM_TENSOR_OUTPUT_RES_QUERY,           {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_OUTPUT_NORM_LFM2,           {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL}},
+     {LLM_TENSOR_DEC_OUTPUT_NORM,            {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL}},
+     {LLM_TENSOR_ENC_OUTPUT_NORM,            {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL}},
+     {LLM_TENSOR_ROPE_FREQS,                 {LLM_TENSOR_LAYER_REPEATING, GGML_OP_ROPE}},
+     {LLM_TENSOR_ROPE_FACTORS_LONG,          {LLM_TENSOR_LAYER_REPEATING, GGML_OP_ROPE}},
+     {LLM_TENSOR_ROPE_FACTORS_SHORT,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_ROPE}},
+     {LLM_TENSOR_ATTN_Q,                     {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_ATTN_K,                     {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_ATTN_V,                     {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_ATTN_QKV,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_ATTN_OUT,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_ATTN_GATE,                  {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_ATTN_REL,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_ATTN_REL_BIAS,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_ATTN_Q_CLIP,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_REL_CLIP,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_SINK_PROJ,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_ATTN_Q_INP_NORM,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_K_INP_NORM,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_V_INP_NORM,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_K_CONV,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_SSM_CONV}},
++    {LLM_TENSOR_ATTN_V_CONV,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_SSM_CONV}},
++    {LLM_TENSOR_ATTN_K_CONV_PROJ,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_ATTN_V_CONV_PROJ,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_ATTN_POST_CONV,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_SSM_CONV}},
++    {LLM_TENSOR_ATTN_RES_QUERY,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_FFN_GATE,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_FFN_DOWN,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_FFN_UP,                     {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_FFN_DOWN_SHEXP,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_FFN_GATE_SHEXP,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_FFN_UP_SHEXP,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_ATTN_Q_A,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_ATTN_Q_B,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+@@ -1054,16 +1113,31 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
+     {LLM_TENSOR_NEXTN_SHARED_HEAD_NORM,     {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+     {LLM_TENSOR_NEXTN_HC_HEAD_NORM,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+     {LLM_TENSOR_NEXTN_HC_HEAD_DOWN,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_NEXTN_HC_HEAD_UP,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     // Nemotron 3 Super
+     // latent projections feed ggml_mul_mat, the buft probe must use MUL_MAT to keep them on GPU
+     {LLM_TENSOR_FFN_LATENT_DOWN,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_FFN_LATENT_UP,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_FFN_POST_CONV,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_SSM_CONV}},
++    {LLM_TENSOR_FFN_RES_QUERY,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_MSG_QUERY,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_Q_CTRL_DOWN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_Q_CTRL_GAIN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_Q_CTRL_FORGET,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_K_CTRL_DOWN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_K_CTRL_GAIN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_K_CTRL_FORGET,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_V_CTRL_DOWN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_V_CTRL_GAIN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_V_CTRL_FORGET,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_FFN_CTRL_DOWN,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_FFN_CTRL_GAIN,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_FFN_CTRL_FORGET,       {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_MASKED_EMBD_CENTROIDS,      {LLM_TENSOR_LAYER_INPUT,     GGML_OP_NONE}},
+     {LLM_TENSOR_MASKED_EMBD_ORDERING,       {LLM_TENSOR_LAYER_INPUT,     GGML_OP_NONE}},
+     // eagle3
+     {LLM_TENSOR_FC,                         {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_D2T,                        {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_GET_ROWS}},
+     // dspark
+     {LLM_TENSOR_DSPARK_MARKOV_W1,           {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_GET_ROWS}},
+     {LLM_TENSOR_DSPARK_MARKOV_W2,           {LLM_TENSOR_LAYER_OUTPUT,    GGML_OP_MUL_MAT}},
+@@ -1169,16 +1243,18 @@ bool llm_arch_is_hybrid(const llm_arch & arch) {
+         case LLM_ARCH_BAILINGMOE3:
+         case LLM_ARCH_KIMI_K3:
+         case LLM_ARCH_GLM5_NEXT:
+         case LLM_ARCH_QWEN35:
+         case LLM_ARCH_QWEN35MOE:
+         case LLM_ARCH_QWEN4EXP:
+         case LLM_ARCH_DEEPSEEK4:
+         case LLM_ARCH_MINIMAX_01:
++        case LLM_ARCH_INKLING2:
++        case LLM_ARCH_INKLING2_LOOP:
+             return true;
+         default:
+             return false;
+     }
+ }
+ 
+ bool llm_arch_is_diffusion(const llm_arch & arch) {
+     switch (arch) {
+@@ -1200,31 +1276,35 @@ bool llm_arch_supports_rs_rollback(const llm_arch & arch) {
+         case LLM_ARCH_QWEN4EXP:
+         case LLM_ARCH_DEEPSEEK4:
+         case LLM_ARCH_GLM5_NEXT:
+         case LLM_ARCH_NEMOTRON_H:
+         case LLM_ARCH_NEMOTRON_H_MOE:
+         case LLM_ARCH_LFM2:
+         case LLM_ARCH_LFM2MOE:
+         case LLM_ARCH_BAILINGMOE3:
++        case LLM_ARCH_INKLING2:
++        case LLM_ARCH_INKLING2_LOOP:
+             return true;
+         default:
+             return false;
+     }
+ }
+ 
+ // these models pick weights, routing or input meaning per ubatch based on token vs embd input
+ bool llm_arch_supports_mixed_batch(const llm_arch & arch) {
+     switch (arch) {
+         case LLM_ARCH_COGVLM:
+         case LLM_ARCH_DEEPSEEK4:
+         case LLM_ARCH_GRANITE_SWITCH:
+         case LLM_ARCH_EAGLE3:
+         case LLM_ARCH_DFLASH:
+         case LLM_ARCH_GEMMA4_ASSISTANT:
++        case LLM_ARCH_INKLING2:
++        case LLM_ARCH_INKLING2_LOOP:
+             return false;
+         default:
+             return true;
+     }
+ }
+ 
+ bool llm_arch_supports_sm_tensor(const llm_arch & arch) {
+     switch (arch) {
+diff --git a/src/llama-arch.h b/src/llama-arch.h
+index 8f8cc27ed..cce6c15ee 100644
+--- a/src/llama-arch.h
++++ b/src/llama-arch.h
+@@ -163,16 +163,18 @@ enum llm_arch {
+     LLM_ARCH_MINIMAX_M3,
+     LLM_ARCH_DFLASH,
+     LLM_ARCH_NANBEIGE,
+     LLM_ARCH_QWEN3TTS,
+     LLM_ARCH_POCKETTTS,
+     LLM_ARCH_MINIMAX_01,
+     LLM_ARCH_HRM_TEXT,
+     LLM_ARCH_K2_HORIZON,
++    LLM_ARCH_INKLING2,
++    LLM_ARCH_INKLING2_LOOP,
+     LLM_ARCH_UNKNOWN,
+ };
+ 
+ enum llm_kv {
+     LLM_KV_GENERAL_TYPE,
+     LLM_KV_GENERAL_ARCHITECTURE,
+     LLM_KV_GENERAL_QUANTIZATION_VERSION,
+     LLM_KV_GENERAL_ALIGNMENT,
+@@ -196,16 +198,17 @@ enum llm_kv {
+     LLM_KV_GENERAL_DESCRIPTION,
+     LLM_KV_GENERAL_LICENSE,
+     LLM_KV_GENERAL_SOURCE_URL,
+     LLM_KV_GENERAL_SOURCE_HF_REPO,
+     LLM_KV_GENERAL_TENSOR_EXTRA_NAME,
+     LLM_KV_GENERAL_TENSOR_EXTRA_PREC_A4,
+ 
+     LLM_KV_VOCAB_SIZE,
++    LLM_KV_VOCAB_SIZE_UNPADDED,
+     LLM_KV_CONTEXT_LENGTH,
+     LLM_KV_EMBEDDING_LENGTH,
+     LLM_KV_EMBEDDING_LENGTH_OUT,
+     LLM_KV_EMBEDDING_LENGTH_PER_LAYER,
+     LLM_KV_FEATURES_LENGTH,
+     LLM_KV_BLOCK_COUNT,
+     LLM_KV_LEADING_DENSE_BLOCK_COUNT,
+     LLM_KV_ATTN_RES_BLOCK_SIZE,
+@@ -258,16 +261,21 @@ enum llm_kv {
+     LLM_KV_INTERLEAVE_MOE_LAYER_STEP,
+     LLM_KV_FULL_ATTENTION_INTERVAL,
+     LLM_KV_NUM_LOOPS,
+     LLM_KV_SKIP_LOOP_FINAL_NORM,
+     LLM_KV_HRM_LAYERS_PER_STACK,
+     LLM_KV_HRM_H_CYCLES,
+     LLM_KV_HRM_L_CYCLES,
+     LLM_KV_HRM_PREFIX_LM,
++    LLM_KV_LOOP_START,
++    LLM_KV_LOOP_END,
++    LLM_KV_LOOP_COUNT,
++    LLM_KV_LOOP_GATE_RANK,
++    LLM_KV_LOOP_VARYING,
+ 
+     LLM_KV_ATTENTION_HEAD_COUNT,
+     LLM_KV_ATTENTION_HEAD_COUNT_KV,
+     LLM_KV_ATTENTION_MAX_ALIBI_BIAS,
+     LLM_KV_ATTENTION_CLAMP_KQV,
+     LLM_KV_ATTENTION_KEY_LENGTH,
+     LLM_KV_ATTENTION_VALUE_LENGTH,
+     LLM_KV_ATTENTION_LAYERNORM_EPS,
+@@ -309,16 +317,22 @@ enum llm_kv {
+     LLM_KV_ATTENTION_INDEXER_KPOOL,
+     LLM_KV_ATTENTION_INDEXER_KPOOL_SELECT_TAIL,
+     LLM_KV_ATTENTION_OUTPUT_GROUP_COUNT,
+     LLM_KV_ATTENTION_OUTPUT_LORA_RANK,
+     LLM_KV_ATTENTION_COMPRESS_ROPE_FREQ_BASE,
+     LLM_KV_ATTENTION_COMPRESS_RATIOS,
+     LLM_KV_ATTENTION_SHARED_KV_LAYERS,
+     LLM_KV_ATTENTION_RECURRENT_LAYERS,
++    LLM_KV_ATTENTION_RELATIVE_LENGTH,
++    LLM_KV_ATTENTION_RELATIVE_EXTENT,
++    LLM_KV_ATTENTION_QK_CLIP,
++    LLM_KV_ATTENTION_RELATIVE_CLIP,
++    LLM_KV_ATTENTION_LOG_SCALE_FLOOR,
++    LLM_KV_ATTENTION_LOG_SCALE_ALPHA,
+ 
+     LLM_KV_HYPER_CONNECTION_COUNT,
+     LLM_KV_HYPER_CONNECTION_SINKHORN_ITERATIONS,
+     LLM_KV_HYPER_CONNECTION_EPSILON,
+     LLM_KV_HYPER_CONNECTION_MAGNITUDE,
+     LLM_KV_HYPER_CONNECTION_LOW_RANK,
+ 
+     LLM_KV_PLE_LAYERS,
+@@ -469,32 +483,47 @@ enum llm_tensor {
+     LLM_TENSOR_TOKEN_EMBD,
+     LLM_TENSOR_TOKEN_EMBD_NORM,
+     LLM_TENSOR_TOKEN_TYPES,
+     LLM_TENSOR_POS_EMBD,
+     LLM_TENSOR_DENSE_2_OUT,
+     LLM_TENSOR_DENSE_3_OUT,
+     LLM_TENSOR_OUTPUT,
+     LLM_TENSOR_OUTPUT_NORM,
++    LLM_TENSOR_OUTPUT_RES_QUERY,
+     LLM_TENSOR_OUTPUT_NORM_LFM2, // fix for wrong tensor name
+     LLM_TENSOR_ROPE_FREQS,
+     LLM_TENSOR_ROPE_FACTORS_LONG,
+     LLM_TENSOR_ROPE_FACTORS_SHORT,
+     LLM_TENSOR_ATTN_Q,
+     LLM_TENSOR_ATTN_K,
+     LLM_TENSOR_ATTN_V,
+     LLM_TENSOR_ATTN_QKV,
+     LLM_TENSOR_ATTN_OUT,
+     LLM_TENSOR_ATTN_NORM,
+     LLM_TENSOR_ATTN_NORM_2,
+     LLM_TENSOR_ATTN_OUT_NORM,
+     LLM_TENSOR_ATTN_POST_NORM,
+     LLM_TENSOR_ATTN_ROT_EMBD,
+     LLM_TENSOR_ATTN_SINKS,
+     LLM_TENSOR_ATTN_GATE,
++    LLM_TENSOR_ATTN_REL,
++    LLM_TENSOR_ATTN_REL_BIAS,
++    LLM_TENSOR_ATTN_Q_CLIP,
++    LLM_TENSOR_ATTN_REL_CLIP,
++    LLM_TENSOR_ATTN_SINK_PROJ,
++    LLM_TENSOR_ATTN_Q_INP_NORM,
++    LLM_TENSOR_ATTN_K_INP_NORM,
++    LLM_TENSOR_ATTN_V_INP_NORM,
++    LLM_TENSOR_ATTN_K_CONV,
++    LLM_TENSOR_ATTN_V_CONV,
++    LLM_TENSOR_ATTN_K_CONV_PROJ,
++    LLM_TENSOR_ATTN_V_CONV_PROJ,
++    LLM_TENSOR_ATTN_POST_CONV,
++    LLM_TENSOR_ATTN_RES_QUERY,
+     LLM_TENSOR_FFN_GATE_INP,
+     LLM_TENSOR_FFN_GATE_INP_SHEXP,
+     LLM_TENSOR_FFN_NORM,
+     LLM_TENSOR_FFN_POST_NORM,
+     LLM_TENSOR_FFN_POST_NORM_1,
+     LLM_TENSOR_FFN_POST_NORM_2,
+     LLM_TENSOR_FFN_PRE_NORM_2,
+     LLM_TENSOR_FFN_GATE,
+@@ -514,16 +543,31 @@ enum llm_tensor {
+     LLM_TENSOR_FFN_UP_SHEXP,
+     LLM_TENSOR_FFN_DOWN_CHEXPS,
+     LLM_TENSOR_FFN_GATE_CHEXPS,
+     LLM_TENSOR_FFN_UP_CHEXPS,
+     LLM_TENSOR_FFN_EXP_PROBS_B,
+     LLM_TENSOR_FFN_EXP_PROBS_B_VL,
+     LLM_TENSOR_FFN_LATENT_DOWN,
+     LLM_TENSOR_FFN_LATENT_UP,
++    LLM_TENSOR_FFN_POST_CONV,
++    LLM_TENSOR_FFN_RES_QUERY,
++    LLM_TENSOR_LOOP_MSG_QUERY,
++    LLM_TENSOR_LOOP_Q_CTRL_DOWN,
++    LLM_TENSOR_LOOP_Q_CTRL_GAIN,
++    LLM_TENSOR_LOOP_Q_CTRL_FORGET,
++    LLM_TENSOR_LOOP_K_CTRL_DOWN,
++    LLM_TENSOR_LOOP_K_CTRL_GAIN,
++    LLM_TENSOR_LOOP_K_CTRL_FORGET,
++    LLM_TENSOR_LOOP_V_CTRL_DOWN,
++    LLM_TENSOR_LOOP_V_CTRL_GAIN,
++    LLM_TENSOR_LOOP_V_CTRL_FORGET,
++    LLM_TENSOR_LOOP_FFN_CTRL_DOWN,
++    LLM_TENSOR_LOOP_FFN_CTRL_GAIN,
++    LLM_TENSOR_LOOP_FFN_CTRL_FORGET,
+     LLM_TENSOR_ATTN_Q_NORM,
+     LLM_TENSOR_ATTN_K_NORM,
+     LLM_TENSOR_LAYER_OUT_NORM,
+     LLM_TENSOR_LAYER_OUT_SCALE,
+     LLM_TENSOR_POST_ATTN_NORM,
+     LLM_TENSOR_POST_MLP_NORM,
+     LLM_TENSOR_PER_LAYER_TOKEN_EMBD, // gemma3n
+     LLM_TENSOR_PER_LAYER_MODEL_PROJ, // gemma3n
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 299fa5899..671ccf86e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2626,17 +2626,19 @@ void llama_context::output_reorder() {
+ }
+ 
+ //
+ // graph
+ //
+ 
+ uint32_t llama_context::graph_max_nodes(uint32_t n_tokens) const {
+     uint32_t res;
+-    if (model.arch == LLM_ARCH_KIMI_K3 || model.arch == LLM_ARCH_GLM5_NEXT) {
++    if (model.arch == LLM_ARCH_INKLING2 || model.arch == LLM_ARCH_INKLING2_LOOP) {
++        res = std::max<uint32_t>(1024u, 32u * model.n_tensors());
++    } else if (model.arch == LLM_ARCH_KIMI_K3 || model.arch == LLM_ARCH_GLM5_NEXT) {
+         // the n_tokens*40 budget below is exhausted at ubatch 3840
+         res = std::max<uint32_t>(n_tokens * 160, 64u * model.n_tensors());
+     } else if (model.arch == LLM_ARCH_HRM_TEXT) {
+         // the 128-slot looped graph needs roughly one stack per token budget
+         res = std::max<uint32_t>(n_tokens * 80, 64u * model.n_tensors());
+     } else if (model.arch == LLM_ARCH_QWEN3NEXT ||
+         model.arch == LLM_ARCH_KIMI_LINEAR ||
+         model.arch == LLM_ARCH_BAILINGMOE3 ||
+@@ -2899,16 +2901,22 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
+     if (ggml_graph_n_nodes(graph) == 0) {
+         return false;
+     }
+     const ggml_tensor * node = ggml_graph_node(graph, 0);
+     if (node->op != GGML_OP_MUL_MAT_ID || node->src[0] != dst) {
+         return false;
+     }
+ 
++    // Later loop passes can select different experts from the same device copy.
++    // TODO: copy only the experts needed by each pass (see #32807 and #32809).
++    if (lctx->model.arch == LLM_ARCH_INKLING2_LOOP) {
++        return false;
++    }
++
+     const ggml_tensor * ids = node->src[2];
+     if (ggml_nelements(ids) == 0) {
+         return true;
+     }
+ 
+     const int64_t n_expert    = src->ne[2];
+     const size_t  expert_size = src->nb[2];
+ 
+diff --git a/src/llama-grammar.cpp b/src/llama-grammar.cpp
+index 0a8a61e7e..4da715f9c 100644
+--- a/src/llama-grammar.cpp
++++ b/src/llama-grammar.cpp
+@@ -396,16 +396,18 @@ size_t llama_grammar_trigger_pattern::find(const std::string & input) const {
+     };
+ 
+     if (!pattern.empty() && pattern.front() == '^' && pattern.back() == '$') {
+         // match against the entire input
+         std::smatch match;
+         if (std::regex_match(input, match, regex)) {
+             return find_start_pos(match);
+         }
++        // some regex implementations match ^/$ at line breaks
++        return std::string::npos;
+     }
+ 
+     // search anywhere
+     std::smatch match;
+     if (std::regex_search(input, match, regex)) {
+         return find_start_pos(match);
+     }
+ 
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 8f7280429..4856d4bec 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1333,16 +1333,115 @@ bool llm_graph_input_mem_hybrid_iswa::can_reuse(const llm_graph_params & params)
+     res &= inp_rs->s_copy_main->ne[0] == params.ubatch.n_seqs;
+ 
+     res &= inp_rs->head == mctx->get_recr()->get_head();
+     res &= inp_rs->rs_z == mctx->get_recr()->get_rs_z();
+ 
+     return res;
+ }
+ 
++void llm_graph_input_mem_hybrid_iswa_rel::set_input(const llama_ubatch * ubatch) {
++    const auto * attn_ctx = mctx->get_attn();
++
++    // base tensors may not be allocated if there are no non-SWA attention layers
++    if (inp_attn->self_k_idxs && inp_attn->self_k_idxs->buffer) {
++        attn_ctx->get_base()->set_input_k_idxs(inp_attn->self_k_idxs, ubatch);
++        attn_ctx->get_base()->set_input_v_idxs(inp_attn->self_v_idxs, ubatch);
++    }
++
++    if (inp_attn->self_kq_mask && inp_attn->self_kq_mask->buffer) {
++        attn_ctx->get_base()->set_input_kq_mask(inp_attn->self_kq_mask, ubatch, cparams.causal_attn);
++    }
++
++    if (self_rel_pos && self_rel_pos->buffer) {
++        attn_ctx->get_base()->set_input_relative_pos(self_rel_pos, ubatch, extent);
++    }
++
++    // swa tensors may not be allocated if there are no SWA attention layers
++    if (inp_attn->self_k_idxs_swa && inp_attn->self_k_idxs_swa->buffer) {
++        attn_ctx->get_swa()->set_input_k_idxs(inp_attn->self_k_idxs_swa, ubatch);
++        attn_ctx->get_swa()->set_input_v_idxs(inp_attn->self_v_idxs_swa, ubatch);
++    }
++
++    if (inp_attn->self_kq_mask_swa && inp_attn->self_kq_mask_swa->buffer) {
++        attn_ctx->get_swa()->set_input_kq_mask(inp_attn->self_kq_mask_swa, ubatch, cparams.causal_attn);
++    }
++
++    if (self_rel_pos_swa && self_rel_pos_swa->buffer) {
++        attn_ctx->get_swa()->set_input_relative_pos(self_rel_pos_swa, ubatch, extent_swa);
++    }
++
++    if (inp_attn->self_k_rot) {
++        attn_ctx->get_base()->set_input_k_rot(inp_attn->self_k_rot);
++    }
++
++    if (inp_attn->self_v_rot) {
++        attn_ctx->get_base()->set_input_v_rot(inp_attn->self_v_rot);
++    }
++
++    if (inp_attn->self_k_rot_swa) {
++        attn_ctx->get_swa()->set_input_k_rot(inp_attn->self_k_rot_swa);
++    }
++
++    if (inp_attn->self_v_rot_swa) {
++        attn_ctx->get_swa()->set_input_v_rot(inp_attn->self_v_rot_swa);
++    }
++
++    const int64_t n_rs = mctx->get_recr()->get_n_rs();
++
++    if (inp_rs->s_copy) {
++        GGML_ASSERT(ggml_backend_buffer_is_host(inp_rs->s_copy->buffer));
++        int32_t * data = (int32_t *) inp_rs->s_copy->data;
++
++        // assuming copy destinations ALWAYS happen ONLY on the cells between head and head+n
++        for (uint32_t i = 0; i < n_rs; ++i) {
++            data[i] = mctx->get_recr()->s_copy(i);
++        }
++    }
++}
++
++bool llm_graph_input_mem_hybrid_iswa_rel::can_reuse(const llm_graph_params & params) {
++    const auto * mctx = static_cast<const llama_memory_hybrid_iswa_context *>(params.mctx);
++
++    this->mctx = mctx;
++
++    bool res = true;
++
++    const auto * attn_ctx = mctx->get_attn();
++
++    // base tensors may not be allocated if there are no non-SWA attention layers
++    if (inp_attn->self_k_idxs && inp_attn->self_k_idxs->buffer) {
++        res &= inp_attn->self_k_idxs->ne[0] == params.ubatch.n_tokens;
++    }
++
++    res &= can_reuse_kq_mask(inp_attn->self_kq_mask, attn_ctx->get_base(), params.ubatch, params.cparams);
++
++    res &= self_rel_pos->ne[0] == attn_ctx->get_base()->get_n_kv();
++    res &= self_rel_pos->ne[1] == params.ubatch.n_tokens;
++
++    // swa tensors may not be allocated if there are no SWA attention layers
++    if (inp_attn->self_k_idxs_swa && inp_attn->self_k_idxs_swa->buffer) {
++        res &= inp_attn->self_k_idxs_swa->ne[0] == params.ubatch.n_tokens;
++    }
++
++    res &= can_reuse_kq_mask(inp_attn->self_kq_mask_swa, attn_ctx->get_swa(), params.ubatch, params.cparams);
++
++    res &= self_rel_pos_swa->ne[0] == attn_ctx->get_swa()->get_n_kv();
++    res &= self_rel_pos_swa->ne[1] == params.ubatch.n_tokens;
++
++    res &= inp_rs->s_copy->ne[0] == mctx->get_recr()->get_n_rs();
++
++    res &= inp_rs->s_copy_main->ne[0] == params.ubatch.n_seqs;
++
++    res &= inp_rs->head == mctx->get_recr()->get_head();
++    res &= inp_rs->rs_z == mctx->get_recr()->get_rs_z();
++
++    return res;
++}
++
+ void llm_graph_input_sampling::set_input(const llama_ubatch * ubatch) {
+     // set the inputs only for the active samplers in the current ubatch
+     std::unordered_set<llama_seq_id> active_samplers;
+     for (uint32_t i = 0; i < ubatch->n_tokens; i++) {
+         if (ubatch->output[i]) {
+             llama_seq_id seq_id = ubatch->seq_id[i][0];
+             active_samplers.insert(seq_id);
+         }
+@@ -1706,16 +1805,22 @@ ggml_tensor * llm_graph_context::build_lora_mm_id(
+     if (prec_policy) {
+         prec_policy->apply(res);
+     }
+ 
+     if (w->type == GGML_TYPE_NVFP4) {
+         ggml_prec_set_acc(res, GGML_PREC_BF16);
+     }
+ 
++    if (w_s || arch == LLM_ARCH_INKLING2 || arch == LLM_ARCH_INKLING2_LOOP) {
++        // External per-expert scales (e.g. ~5e-5 -> ~20,000x unscaled weights) and SiTU
++        // activations can overflow FP16 accumulators in Metal mul_mm_id; request F32 precision.
++        ggml_prec_set_src(res, GGML_PREC_F32, 1);
++    }
++
+     if (w_s) {
+         const int64_t n_expert = w_s->ne[0];
+         const int64_t n_tokens = cur->ne[2];
+         ggml_tensor * s = ggml_reshape_3d(ctx0, w_s, 1, n_expert, 1);
+         s = ggml_repeat_4d(ctx0, s, 1, n_expert, n_tokens, 1);
+         s = ggml_get_rows(ctx0, s, ids);
+         res = ggml_mul(ctx0, res, s);
+     }
+@@ -2185,17 +2290,17 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     const int64_t n_embd   = cur->ne[0];
+     const int64_t n_tokens = cur->ne[1];
+     const bool weight_before_ffn = arch == LLM_ARCH_LLAMA4; // for llama4, we apply the sigmoid-ed weights before the FFN
+ 
+     ggml_tensor * logits = nullptr;
+ 
+     if (probs_in == nullptr) {
+         logits = build_lora_mm(gate_inp, cur); // [n_expert, n_tokens]
+-        if (gating_op == LLAMA_EXPERT_GATING_FUNC_TYPE_SQRT_SOFTPLUS) {
++        if (gating_op == LLAMA_EXPERT_GATING_FUNC_TYPE_SQRT_SOFTPLUS || hparams.expert_router_f32) {
+             ggml_prec_set_acc(logits, GGML_PREC_F32);
+         }
+         cb(logits, "ffn_moe_logits", il);
+     } else {
+         logits = probs_in;
+     }
+ 
+     if (gate_inp_b) {
+@@ -2333,18 +2438,22 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     }
+ 
+     if (norm_w) {
+         weights = ggml_reshape_2d(ctx0, weights, n_expert_used, n_tokens);
+ 
+         ggml_tensor * weights_sum = ggml_sum_rows(ctx0, weights); // [1, n_tokens]
+         cb(weights_sum, "ffn_moe_weights_sum", il);
+ 
+-        // Avoid division by zero, clamp to smallest number representable by F16
+-        weights_sum = ggml_clamp(ctx0, weights_sum, 6.103515625e-5, INFINITY);
++        if (hparams.expert_weights_norm_eps > 0.0f) {
++            weights_sum = ggml_scale_bias(ctx0, weights_sum, 1.0f, hparams.expert_weights_norm_eps);
++        } else {
++            // Avoid division by zero, clamp to smallest number representable by F16
++            weights_sum = ggml_clamp(ctx0, weights_sum, 6.103515625e-5, INFINITY);
++        }
+         cb(weights_sum, "ffn_moe_weights_sum_clamped", il);
+ 
+         weights = ggml_div(ctx0, weights, weights_sum); // [n_expert_used, n_tokens]
+         cb(weights, "ffn_moe_weights_norm", il);
+ 
+         weights = ggml_reshape_3d(ctx0, weights, 1, n_expert_used, n_tokens);
+     }
+     if (w_scale != 0.0f && w_scale != 1.0f) {
+@@ -3601,29 +3710,37 @@ ggml_tensor * llm_graph_context::build_attn(
+ 
+     if (wo_b) {
+         cur = ggml_add(ctx0, cur, wo_b);
+     }
+ 
+     return cur;
+ }
+ 
+-ggml_tensor * llm_graph_context::build_attn(
++static ggml_tensor * build_attn_iswa_impl(
++        const llm_graph_context & gctx,
+         llm_graph_input_attn_kv_iswa * inp,
+         ggml_tensor * wo,
+         ggml_tensor * wo_b,
+         ggml_tensor * wo_s,
+         ggml_tensor * q_cur,
+         ggml_tensor * k_cur,
+         ggml_tensor * v_cur,
+         ggml_tensor * kq_b,
++        ggml_tensor * kq_mask,
+         ggml_tensor * sinks,
+         ggml_tensor * v_mla,
+             float     kq_scale,
+-            int       il) const {
++            int       il) {
++    ggml_context * ctx0 = gctx.ctx0;
++    ggml_cgraph  * gf   = gctx.gf;
++
++    const auto & hparams = gctx.hparams;
++    const auto & cparams = gctx.cparams;
++
+     const bool is_swa = hparams.is_swa(il);
+ 
+     auto * k_rot = is_swa ? inp->self_k_rot_swa : inp->self_k_rot;
+     auto * v_rot = is_swa ? inp->self_v_rot_swa : inp->self_v_rot;
+ 
+     if (k_rot) {
+         q_cur = llama_mul_mat_hadamard(ctx0, q_cur, k_rot);
+         if (k_cur) {
+@@ -3650,17 +3767,17 @@ ggml_tensor * llm_graph_context::build_attn(
+ 
+     const auto * mctx_iswa = inp->mctx;
+ 
+     const auto * mctx_cur = is_swa ? mctx_iswa->get_swa() : mctx_iswa->get_base();
+ 
+     // whole seq fits into batch in training mode
+     const bool use_kv_cur = cparams.training && k_cur && v_cur;
+     if (use_kv_cur) {
+-        GGML_ASSERT(mctx_cur->get_n_kv() == n_tokens);
++        GGML_ASSERT(mctx_cur->get_n_kv() == gctx.n_tokens);
+     }
+ 
+     const bool store_kv = !use_kv_cur || hparams.n_layer_kv_from_start >= 0;
+ 
+     // optionally store to KV cache
+     if (store_kv && k_cur) {
+         const auto & k_idxs = is_swa ? inp->get_k_idxs_swa() : inp->get_k_idxs();
+ 
+@@ -3668,44 +3785,62 @@ ggml_tensor * llm_graph_context::build_attn(
+     }
+ 
+     if (store_kv && v_cur) {
+         const auto & v_idxs = is_swa ? inp->get_v_idxs_swa() : inp->get_v_idxs();
+ 
+         ggml_build_forward_expand(gf, mctx_cur->cpy_v(ctx0, v_cur, v_idxs, il));
+     }
+ 
+-    const auto & kq_mask = is_swa ? inp->get_kq_mask_swa() : inp->get_kq_mask();
+-
+     ggml_tensor * q = q_cur;
+     ggml_tensor * k = use_kv_cur ? k_cur : mctx_cur->get_k(ctx0, il);
+     ggml_tensor * v = use_kv_cur ? v_cur : mctx_cur->get_v(ctx0, il);
+ 
+-    ggml_tensor * cur = build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, 0, kq_scale, il);
+-    cb(cur, "kqv_out", il);
++    ggml_tensor * cur = gctx.build_attn_mha(q, k, v, kq_b, kq_mask, sinks, v_mla, 0, kq_scale, il);
++    gctx.cb(cur, "kqv_out", il);
+ 
+     if (v_rot) {
+         cur = llama_mul_mat_hadamard(ctx0, cur, v_rot);
+     }
+ 
+     if (wo) {
+-        cur = build_lora_mm(wo, cur, wo_s);
++        cur = gctx.build_lora_mm(wo, cur, wo_s);
+     }
+ 
+     if (wo_b) {
+         //cb(cur, "kqv_wo", il);
+     }
+ 
+     if (wo_b) {
+         cur = ggml_add(ctx0, cur, wo_b);
+     }
+ 
+     return cur;
+ }
+ 
++ggml_tensor * llm_graph_context::build_attn(
++        llm_graph_input_attn_kv_iswa * inp,
++        ggml_tensor * wo,
++        ggml_tensor * wo_b,
++        ggml_tensor * wo_s,
++        ggml_tensor * q_cur,
++        ggml_tensor * k_cur,
++        ggml_tensor * v_cur,
++        ggml_tensor * kq_b,
++        ggml_tensor * sinks,
++        ggml_tensor * v_mla,
++            float     kq_scale,
++            int       il) const {
++    const bool is_swa = hparams.is_swa(il);
++
++    const auto & kq_mask = is_swa ? inp->get_kq_mask_swa() : inp->get_kq_mask();
++
++    return build_attn_iswa_impl(*this, inp, wo, wo_b, wo_s, q_cur, k_cur, v_cur, kq_b, kq_mask, sinks, v_mla, kq_scale, il);
++}
++
+ ggml_tensor * llm_graph_context::build_attn(
+         llm_graph_input_attn_k_iswa * inp,
+         ggml_tensor * wo,
+         ggml_tensor * wo_b,
+         ggml_tensor * wo_s,
+         ggml_tensor * q_cur,
+         ggml_tensor * k_cur,
+         ggml_tensor * v_cur,
+@@ -4183,16 +4318,85 @@ llm_graph_input_mem_hybrid_iswa * llm_graph_context::build_inp_mem_hybrid_iswa()
+         inp_attn->self_kq_mask_swa_cnv = inp_attn->self_kq_mask_swa;
+     }
+ 
+     auto inp = std::make_unique<llm_graph_input_mem_hybrid_iswa>(cparams, std::move(inp_attn), std::move(inp_rs), mctx_cur);
+ 
+     return (llm_graph_input_mem_hybrid_iswa *) res->add_input(std::move(inp));
+ }
+ 
++llm_graph_input_mem_hybrid_iswa_rel * llm_graph_context::build_inp_mem_hybrid_iswa_rel(
++        uint32_t extent,
++        uint32_t extent_swa) const {
++    const auto * mctx_cur = static_cast<const llama_memory_hybrid_iswa_context *>(mctx);
++
++    auto inp_rs = build_rs_inp_impl(ctx0, ubatch, mctx_cur->get_recr());
++
++    const auto * attn_ctx = mctx_cur->get_attn();
++
++    auto inp_attn = std::make_unique<llm_graph_input_attn_kv_iswa>(hparams, cparams, attn_ctx);
++
++    {
++        inp_attn->self_k_idxs = attn_ctx->get_base()->build_input_k_idxs(ctx0, ubatch);
++        inp_attn->self_v_idxs = attn_ctx->get_base()->build_input_v_idxs(ctx0, ubatch);
++
++        inp_attn->self_kq_mask = build_attn_inp_kq_mask(ctx0, attn_ctx->get_base(), ubatch, cparams);
++        inp_attn->self_kq_mask_cnv = inp_attn->self_kq_mask;
++    }
++
++    {
++        inp_attn->self_k_idxs_swa = attn_ctx->get_swa()->build_input_k_idxs(ctx0, ubatch);
++        inp_attn->self_v_idxs_swa = attn_ctx->get_swa()->build_input_v_idxs(ctx0, ubatch);
++
++        inp_attn->self_kq_mask_swa = build_attn_inp_kq_mask(ctx0, attn_ctx->get_swa(), ubatch, cparams);
++        inp_attn->self_kq_mask_swa_cnv = inp_attn->self_kq_mask_swa;
++    }
++
++    auto inp = std::make_unique<llm_graph_input_mem_hybrid_iswa_rel>(cparams, std::move(inp_attn), std::move(inp_rs), mctx_cur, extent, extent_swa);
++
++    inp->self_rel_pos = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, attn_ctx->get_base()->get_n_kv(), ubatch.n_tokens);
++    ggml_set_input(inp->self_rel_pos);
++    ggml_set_name(inp->self_rel_pos, "attn_inp_rel_pos");
++
++    inp->self_rel_pos_swa = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, attn_ctx->get_swa()->get_n_kv(), ubatch.n_tokens);
++    ggml_set_input(inp->self_rel_pos_swa);
++    ggml_set_name(inp->self_rel_pos_swa, "attn_inp_rel_pos_swa");
++
++    return (llm_graph_input_mem_hybrid_iswa_rel *) res->add_input(std::move(inp));
++}
++
++ggml_tensor * llm_graph_context::build_attn(
++        llm_graph_input_mem_hybrid_iswa_rel * inp,
++        ggml_tensor * wo,
++        ggml_tensor * wo_b,
++        ggml_tensor * wo_s,
++        ggml_tensor * q_cur,
++        ggml_tensor * k_cur,
++        ggml_tensor * v_cur,
++        ggml_tensor * kq_b,
++        ggml_tensor * sinks,
++            float     kq_scale,
++            int       il) const {
++    const bool is_swa = hparams.is_swa(il);
++
++    auto * inp_attn = inp->get_attn();
++
++    ggml_tensor * kq_mask = is_swa ? inp_attn->self_kq_mask_swa : inp_attn->self_kq_mask;
++    if (kq_mask->type != GGML_TYPE_F32) {
++        kq_mask = ggml_cast(ctx0, kq_mask, GGML_TYPE_F32);
++    }
++    kq_mask = ggml_add(ctx0, kq_b, kq_mask);
++    if (cparams.flash_attn) {
++        kq_mask = ggml_cast(ctx0, kq_mask, GGML_TYPE_F16);
++    }
++    cb(kq_mask, "kq_mask_rel_pos", il);
++
++    return build_attn_iswa_impl(*this, inp_attn, wo, wo_b, wo_s, q_cur, k_cur, v_cur, nullptr, kq_mask, sinks, nullptr, kq_scale, il);
++}
++
+ void llm_graph_context::build_dense_out(
+     ggml_tensor * dense_2,
+     ggml_tensor * dense_2_b,
+     ggml_tensor * dense_3) const {
+     if (!cparams.embeddings || !(dense_2 || dense_2_b || dense_3)) {
+         return;
+     }
+     ggml_tensor * cur = res->t_embd_pooled != nullptr ? res->t_embd_pooled : res->t_embd;
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+index e4fa3c996..faabcd66e 100644
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -776,16 +776,56 @@ public:
+     llm_graph_input_attn_kv_iswa * get_attn() const { return inp_attn.get(); }
+     llm_graph_input_rs           * get_recr() const { return inp_rs.get(); }
+ 
+     const llama_cparams cparams;
+ 
+     const llama_memory_hybrid_iswa_context * mctx;
+ };
+ 
++// hybrid iswa memory with a per-head attention bias that depends on the distance from the query to the cell (Inkling)
++class llm_graph_input_mem_hybrid_iswa_rel : public llm_graph_input_i {
++public:
++    llm_graph_input_mem_hybrid_iswa_rel(
++            const llama_cparams & cparams,
++            std::unique_ptr<llm_graph_input_attn_kv_iswa> inp_attn,
++            std::unique_ptr<llm_graph_input_rs>          inp_rs,
++            const llama_memory_hybrid_iswa_context *     mctx,
++            uint32_t extent,
++            uint32_t extent_swa) :
++        inp_attn(std::move(inp_attn)),
++        inp_rs(std::move(inp_rs)),
++        extent(extent),
++        extent_swa(extent_swa),
++        cparams(cparams),
++        mctx(mctx) { }
++    virtual ~llm_graph_input_mem_hybrid_iswa_rel() = default;
++
++    void set_input(const llama_ubatch * ubatch) override;
++
++    bool can_reuse(const llm_graph_params & params) override;
++
++    std::unique_ptr<llm_graph_input_attn_kv_iswa> inp_attn;
++    std::unique_ptr<llm_graph_input_rs>          inp_rs;
++
++    llm_graph_input_attn_kv_iswa * get_attn() const { return inp_attn.get(); }
++    llm_graph_input_rs           * get_recr() const { return inp_rs.get(); }
++
++    // distance from the token to the cell, extent for the empty, future and more distant cells
++    ggml_tensor * self_rel_pos     = nullptr; // I32 [n_kv,     n_batch]
++    ggml_tensor * self_rel_pos_swa = nullptr; // I32 [n_kv_swa, n_batch]
++
++    uint32_t extent     = 0;
++    uint32_t extent_swa = 0;
++
++    const llama_cparams cparams;
++
++    const llama_memory_hybrid_iswa_context * mctx;
++};
++
+ class llm_graph_input_sampling : public llm_graph_input_i {
+ public:
+     llm_graph_input_sampling(std::map<llama_seq_id, llama_sampler *> samplers) :
+         samplers(std::move(samplers)) { }
+     virtual ~llm_graph_input_sampling() = default;
+ 
+     void set_input(const llama_ubatch * ubatch) override;
+     bool can_reuse(const llm_graph_params & params) override;
+@@ -1462,16 +1502,35 @@ struct llm_graph_context {
+     // hybrid
+     //
+ 
+     llm_graph_input_mem_hybrid * build_inp_mem_hybrid() const;
+     llm_graph_input_mem_hybrid_k * build_inp_mem_hybrid_k() const;
+ 
+     llm_graph_input_mem_hybrid_iswa * build_inp_mem_hybrid_iswa() const;
+ 
++    // extent, extent_swa: the distance that the bias tables of the full and the SWA layers stop at
++    llm_graph_input_mem_hybrid_iswa_rel * build_inp_mem_hybrid_iswa_rel(
++            uint32_t extent,
++            uint32_t extent_swa) const;
++
++    // kq_b is added to the KQ mask, after the KQ scale
++    ggml_tensor * build_attn(
++            llm_graph_input_mem_hybrid_iswa_rel * inp,
++            ggml_tensor * wo,
++            ggml_tensor * wo_b,
++            ggml_tensor * wo_s,
++            ggml_tensor * q_cur, // [n_embd_head_q, n_head_q, n_tokens]
++            ggml_tensor * k_cur, // [n_embd_head_k, n_head_k, n_tokens]
++            ggml_tensor * v_cur, // [n_embd_head_v, n_head_v, n_tokens]
++            ggml_tensor * kq_b,  // [n_kv, n_tokens/n_stream, n_head_q, n_stream]
++            ggml_tensor * sinks, // [n_head_q]
++                  float   kq_scale,
++                    int   il) const;
++
+     //
+     // pooling
+     //
+ 
+     void build_pooling(
+             ggml_tensor * cls,
+             ggml_tensor * cls_b,
+             ggml_tensor * cls_out,
+diff --git a/src/llama-hparams.cpp b/src/llama-hparams.cpp
+index b83f45ba9..9dd6f6069 100644
+--- a/src/llama-hparams.cpp
++++ b/src/llama-hparams.cpp
+@@ -206,16 +206,21 @@ uint32_t llama_hparams::n_embd_v_gqa_max() const {
+ }
+ 
+ uint32_t llama_hparams::n_embd_r() const {
+     if (wkv_head_size != 0) {
+         // for RWKV models
+         return token_shift_count * n_embd;
+     }
+ 
++    if (n_sconv_channels != 0) {
++        // for Inkling2 models, checked before LFM2 as they set n_shortconv_l_cache too
++        return n_sconv_channels * (n_shortconv_l_cache - 1);
++    }
++
+     if (n_shortconv_l_cache != 0) {
+         // for LFM2 models
+         return n_embd * (n_shortconv_l_cache - 1);
+     }
+ 
+     if (n_embd_head_kda != 0) {
+         // for Kimi KDA layers
+         // Conv state for Q, K, V: 3 * (d_conv - 1) * n_head * head_dim
+diff --git a/src/llama-hparams.h b/src/llama-hparams.h
+index 064de68f3..f69106791 100644
+--- a/src/llama-hparams.h
++++ b/src/llama-hparams.h
+@@ -99,16 +99,17 @@ struct llama_hparams {
+     uint32_t n_embd_head_k_mla_impl = 0;
+     uint32_t n_embd_head_v_mla_impl = 0;
+ 
+     // for WavTokenizer
+     struct llama_hparams_posnet   posnet;
+     struct llama_hparams_convnext convnext;
+ 
+     uint32_t n_shortconv_l_cache  = 0;
++    uint32_t n_sconv_channels     = 0;
+ 
+     std::array<uint32_t, LLAMA_MAX_LAYERS> n_head_arr;
+     std::array<uint32_t, LLAMA_MAX_LAYERS> n_head_kv_arr;
+     std::array<uint32_t, LLAMA_MAX_LAYERS> n_ff_arr;
+ 
+     // per-layer expert feed-forward size
+     std::array<uint32_t, LLAMA_MAX_LAYERS> n_ff_exp_arr;
+     // per-layer top-k expert routing count
+@@ -128,16 +129,18 @@ struct llama_hparams {
+     // MLA + SWA (i.e. dots3note)
+     uint32_t n_lora_kv_swa           = 0;
+     uint32_t n_embd_head_k_mla_swa   = 0;
+     uint32_t n_embd_head_v_mla_swa   = 0;
+ 
+     float    expert_group_scale   = 0.05f;
+     float    expert_weights_scale = 0.0f;
+     bool     expert_weights_norm  = false;
++    float    expert_weights_norm_eps = 0.0f; // > 0: weights / (sum + eps), else the sum is clamped
++    bool     expert_router_f32    = false;   // compute the router logits in F32
+     uint32_t expert_gating_func   = LLAMA_EXPERT_GATING_FUNC_TYPE_NONE;
+     uint32_t moe_every_n_layers   = 0;
+     uint32_t moe_latent_size      = 0;
+ 
+     float f_norm_eps;
+     float f_norm_rms_eps;
+     float f_norm_group_eps;
+ 
+@@ -219,16 +222,26 @@ struct llama_hparams {
+     float    situ_linear_beta     = 0.0f;   // 0 = no linear-beta transform on the up branch
+ 
+     // hrm-text (looped H/L stacks)
+     uint32_t n_hrm_layers_per_stack = 0;
+     uint32_t n_hrm_h_cycles = 0;
+     uint32_t n_hrm_l_cycles = 0;
+     bool     hrm_prefix_lm = false;
+ 
++    // inkling2
++    uint32_t n_relative        = 0;
++    uint32_t n_relative_extent = 0;
++    uint32_t n_vocab_unpadded  = 0;
++    uint32_t n_vocab_padded    = 0;
++    uint32_t n_log_scale_floor = 0;
++    float    f_log_scale_alpha = 0.0f;
++    float    f_qk_clip         = 0.0f;
++    float    f_relative_clip   = 0.0f;
++
+     bool ssm_dt_b_c_rms = false;
+ 
+     float f_clamp_kqv      = 0.0f;
+     float f_max_alibi_bias = 0.0f;
+     float f_logit_scale    = 0.0f;
+ 
+     // Additional scale factors (Granite/Granite MoE)
+     float f_residual_scale  = 0.0f;
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 95a86181b..138bde192 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -1877,16 +1877,30 @@ void llama_kv_cache::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch
+                 const llama_pos p0 = cells.is_empty(j) ? -1 : cells.pos_get(j);
+ 
+                 data[h*(n_kv*n_tokens) + i*n_kv + j] = llama_relative_position_bucket(p0, ubatch->pos[i], hparams.n_rel_attn_bkts, false);
+             }
+         }
+     }
+ }
+ 
++void llama_kv_cache::set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const {
++    GGML_ASSERT(dst->type == GGML_TYPE_I32);
++    GGML_ASSERT(ggml_backend_buffer_is_host(dst->buffer));
++    const int64_t n_kv = dst->ne[0];
++    int32_t * data = (int32_t *) dst->data;
++    for (uint32_t i = 0; i < ubatch->n_tokens; ++i) {
++        const auto & cells = v_cells.at(seq_to_stream.at(ubatch->seq_id[i][0]));
++        for (int64_t j = 0; j < n_kv; ++j) {
++            const int64_t distance = cells.is_empty(j) ? -1 : int64_t(ubatch->pos[i]) - cells.pos_get(j);
++            data[i*n_kv + j] = distance >= 0 && distance < (int64_t) extent ? (int32_t) distance : (int32_t) extent;
++        }
++    }
++}
++
+ void llama_kv_cache::set_input_k_rot(ggml_tensor * dst) const {
+     GGML_ASSERT(ggml_backend_buffer_is_host(dst->buffer));
+ 
+     const auto n_rot = dst->ne[0];
+     GGML_ASSERT(attn_rot_hadamard.count(dst->ne[0]));
+ 
+     memcpy(dst->data, attn_rot_hadamard.at(n_rot).data(), ggml_nbytes(dst));
+ }
+@@ -3013,16 +3027,20 @@ void llama_kv_cache_context::set_input_v_idxs(ggml_tensor * dst, const llama_uba
+ void llama_kv_cache_context::set_input_kq_mask(ggml_tensor * dst, const llama_ubatch * ubatch, bool causal_attn) const {
+     kv->set_input_kq_mask(dst, ubatch, causal_attn);
+ }
+ 
+ void llama_kv_cache_context::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const {
+     kv->set_input_pos_bucket(dst, ubatch);
+ }
+ 
++void llama_kv_cache_context::set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const {
++    kv->set_input_relative_pos(dst, ubatch, extent);
++}
++
+ void llama_kv_cache_context::set_input_k_rot(ggml_tensor * dst) const {
+     kv->set_input_k_rot(dst);
+ }
+ 
+ void llama_kv_cache_context::set_input_v_rot(ggml_tensor * dst) const {
+     kv->set_input_v_rot(dst);
+ }
+ 
+diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
+index 9bfb8f231..da6ea06d0 100644
+--- a/src/llama-kv-cache.h
++++ b/src/llama-kv-cache.h
+@@ -228,18 +228,19 @@ public:
+     ggml_tensor * build_input_k_rot(ggml_context * ctx) const;
+     ggml_tensor * build_input_v_rot(ggml_context * ctx) const;
+ 
+     void set_input_k_idxs(ggml_tensor * dst, const llama_ubatch * ubatch, const slot_info & sinfo) const;
+     void set_input_v_idxs(ggml_tensor * dst, const llama_ubatch * ubatch, const slot_info & sinfo) const;
+ 
+     void set_input_k_shift(ggml_tensor * dst) const;
+ 
+-    void set_input_kq_mask   (ggml_tensor * dst, const llama_ubatch * ubatch, bool causal_attn) const;
+-    void set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const;
++    void set_input_kq_mask    (ggml_tensor * dst, const llama_ubatch * ubatch, bool causal_attn) const;
++    void set_input_pos_bucket (ggml_tensor * dst, const llama_ubatch * ubatch) const;
++    void set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const;
+ 
+     void set_input_k_rot(ggml_tensor * dst) const;
+     void set_input_v_rot(ggml_tensor * dst) const;
+ 
+     // true if llama_kv_cell_ext holds information that has to survive a state save/restore
+     bool has_cell_ext() const;
+ 
+     // for every token of the ubatch, the ids of the n tokens that precede it in its sequence
+@@ -423,19 +424,20 @@ public:
+     ggml_tensor * build_input_v_idxs(ggml_context * ctx, const llama_ubatch & ubatch) const;
+ 
+     ggml_tensor * build_input_k_rot(ggml_context * ctx) const;
+     ggml_tensor * build_input_v_rot(ggml_context * ctx) const;
+ 
+     void set_input_k_idxs(ggml_tensor * dst, const llama_ubatch * ubatch) const;
+     void set_input_v_idxs(ggml_tensor * dst, const llama_ubatch * ubatch) const;
+ 
+-    void set_input_k_shift   (ggml_tensor * dst) const;
+-    void set_input_kq_mask   (ggml_tensor * dst, const llama_ubatch * ubatch, bool causal_attn) const;
+-    void set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const;
++    void set_input_k_shift    (ggml_tensor * dst) const;
++    void set_input_kq_mask    (ggml_tensor * dst, const llama_ubatch * ubatch, bool causal_attn) const;
++    void set_input_pos_bucket (ggml_tensor * dst, const llama_ubatch * ubatch) const;
++    void set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const;
+ 
+     void set_input_k_rot(ggml_tensor * dst) const;
+     void set_input_v_rot(ggml_tensor * dst) const;
+ 
+     // see llama_kv_cache::get_prev_tokens()
+     void get_prev_tokens(const llama_ubatch & ubatch, uint32_t n, std::vector<llama_token> & res) const;
+ 
+ private:
+diff --git a/src/llama-model-saver.cpp b/src/llama-model-saver.cpp
+index 47e36d374..f48ae4bed 100644
+--- a/src/llama-model-saver.cpp
++++ b/src/llama-model-saver.cpp
+@@ -211,17 +211,20 @@ void llama_model_saver::add_kv_from_model() {
+     // add_kv(LLM_KV_GENERAL_AUTHOR,                    ???);
+     // add_kv(LLM_KV_GENERAL_VERSION,                   ???);
+     // add_kv(LLM_KV_GENERAL_URL,                       ???);
+     // add_kv(LLM_KV_GENERAL_DESCRIPTION,               ???);
+     // add_kv(LLM_KV_GENERAL_LICENSE,                   ???);
+     // add_kv(LLM_KV_GENERAL_SOURCE_URL,                ???);
+     // add_kv(LLM_KV_GENERAL_SOURCE_HF_REPO,            ???);
+ 
+-    add_kv(LLM_KV_VOCAB_SIZE,                        vocab.n_tokens());
++    add_kv(LLM_KV_VOCAB_SIZE,                        hparams.n_vocab_padded ? hparams.n_vocab_padded : vocab.n_tokens());
++    if (hparams.n_vocab_unpadded > 0) {
++        add_kv(LLM_KV_VOCAB_SIZE_UNPADDED,           hparams.n_vocab_unpadded);
++    }
+     add_kv(LLM_KV_CONTEXT_LENGTH,                    hparams.n_ctx_train);
+     add_kv(LLM_KV_EMBEDDING_LENGTH,                  hparams.n_embd);
+     if (hparams.n_embd_out_impl > 0) {
+         add_kv(LLM_KV_EMBEDDING_LENGTH_OUT,          hparams.n_embd_out_impl);
+     }
+     add_kv(LLM_KV_BLOCK_COUNT,                       hparams.n_layer_all);
+     add_kv(LLM_KV_LEADING_DENSE_BLOCK_COUNT,         hparams.n_layer_dense_lead);
+     add_kv(LLM_KV_FEED_FORWARD_LENGTH,               hparams.n_ff_arr, true);
+@@ -313,16 +316,24 @@ void llama_model_saver::add_kv_from_model() {
+     add_kv(LLM_KV_ATTENTION_INDEXER_KEY_LENGTH,      hparams.indexer_head_size);
+     add_kv(LLM_KV_ATTENTION_INDEXER_TOP_K,           hparams.indexer_top_k);
+     add_kv(LLM_KV_ATTENTION_INDEXER_BLOCK_SIZE,      hparams.indexer_block_size);
+     add_kv(LLM_KV_ATTENTION_INDEXER_KPOOL,           hparams.indexer_kpool);
+     add_kv(LLM_KV_ATTENTION_INDEXER_KPOOL_SELECT_TAIL, hparams.indexer_kpool_select_tail);
+     add_kv(LLM_KV_ATTENTION_INDEXER_LOCAL_BLOCKS,    hparams.indexer_local_blocks);
+     add_kv(LLM_KV_ATTENTION_INDEXER_TYPES,           hparams.is_indexer_full_impl, true);
+     add_kv(LLM_KV_ATTENTION_RECURRENT_LAYERS,        hparams.is_recr_impl, true);
++    if (hparams.n_relative > 0) {
++        add_kv(LLM_KV_ATTENTION_RELATIVE_LENGTH,     hparams.n_relative);
++        add_kv(LLM_KV_ATTENTION_RELATIVE_EXTENT,     hparams.n_relative_extent);
++        add_kv(LLM_KV_ATTENTION_QK_CLIP,             hparams.f_qk_clip);
++        add_kv(LLM_KV_ATTENTION_RELATIVE_CLIP,       hparams.f_relative_clip);
++        add_kv(LLM_KV_ATTENTION_LOG_SCALE_FLOOR,     hparams.n_log_scale_floor);
++        add_kv(LLM_KV_ATTENTION_LOG_SCALE_ALPHA,     hparams.f_log_scale_alpha);
++    }
+     add_kv(LLM_KV_ATTENTION_OUTPUT_GROUP_COUNT,      hparams.dsv4_o_group_count);
+     add_kv(LLM_KV_ATTENTION_OUTPUT_LORA_RANK,        hparams.dsv4_o_lora_rank);
+     add_kv(LLM_KV_ATTENTION_COMPRESS_ROPE_FREQ_BASE, hparams.dsv4_compress_rope_base);
+     if (model->arch == LLM_ARCH_DEEPSEEK4 || hparams.dsv4_hc_mult > 0) {
+         // the loader requires one compress ratio per layer, including nextn layers
+         const std::vector<uint32_t> compress_ratios(
+                 hparams.dsv4_compress_ratios.begin(), hparams.dsv4_compress_ratios.begin() + hparams.n_layer_all);
+         add_kv(LLM_KV_ATTENTION_COMPRESS_RATIOS,         compress_ratios);
+@@ -480,16 +491,17 @@ void llama_model_saver::add_tensors_from_model() {
+     add_tensor(model->output_norm);
+     add_tensor(model->output_norm_b);
+     add_tensor(model->output);
+     add_tensor(model->output_b);
+     add_tensor(model->output_norm_enc);
+     add_tensor(model->output_s);
+     add_tensor(model->output_in_s);
+     add_tensor(model->output_res_score);
++    add_tensor(model->output_res_query);
+     add_tensor(model->nextn_proj_pre);
+     add_tensor(model->nextn_proj_post);
+     add_tensor(model->cls);
+     add_tensor(model->cls_b);
+     add_tensor(model->cls_out);
+     add_tensor(model->cls_out_b);
+     add_tensor(model->cls_norm);
+     add_tensor(model->hrm_z_l_init);
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 857b5bb86..e40834624 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -304,16 +304,20 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
+         case LLM_ARCH_HY_V4:
+             return new llama_model_hy_v4(params);
+         case LLM_ARCH_SMOLLM3:
+             return new llama_model_smollm3(params);
+         case LLM_ARCH_OPENAI_MOE:
+             return new llama_model_openai_moe(params);
+         case LLM_ARCH_FALCON_H1:
+             return new llama_model_falcon_h1(params);
++        case LLM_ARCH_INKLING2:
++            return new llama_model_inkling2(params);
++        case LLM_ARCH_INKLING2_LOOP:
++            return new llama_model_inkling2_loop(params);
+         case LLM_ARCH_LFM2:
+             return new llama_model_lfm2(params);
+         case LLM_ARCH_LFM2MOE:
+             return new llama_model_lfm2moe(params);
+         case LLM_ARCH_SMALLTHINKER:
+             return new llama_model_smallthinker(params);
+         case LLM_ARCH_GROVEMOE:
+             return new llama_model_grovemoe(params);
+@@ -1762,16 +1766,19 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+                 layer.ffn_gate_exps_s = create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS, "scale", i), {n_expert}, TENSOR_NOT_REQUIRED);
+             }
+             if (!layer.ffn_down_exps_s && layer.ffn_down_exps) {
+                 layer.ffn_down_exps_s = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "scale", i), {n_expert}, TENSOR_NOT_REQUIRED);
+             }
+             if (!layer.ffn_up_exps_s && layer.ffn_up_exps) {
+                 layer.ffn_up_exps_s = create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS, "scale", i), {n_expert}, TENSOR_NOT_REQUIRED);
+             }
++            if (!layer.ffn_up_exps_s && layer.ffn_gate_up_exps) {
++                layer.ffn_up_exps_s = create_tensor(tn(LLM_TENSOR_FFN_GATE_UP_EXPS, "scale", i), {n_expert}, TENSOR_NOT_REQUIRED);
++            }
+ 
+             // recurrent / linear-attention weight scales (per-tensor, shape {1})
+             if (!layer.ssm_in_s && layer.ssm_in) {
+                 layer.ssm_in_s = create_tensor(tn(LLM_TENSOR_SSM_IN, "scale", i), {1}, TENSOR_NOT_REQUIRED);
+             }
+             if (!layer.ssm_out_s && layer.ssm_out) {
+                 layer.ssm_out_s = create_tensor(tn(LLM_TENSOR_SSM_OUT, "scale", i), {1}, TENSOR_NOT_REQUIRED);
+             }
+@@ -1859,16 +1866,17 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+             if (!output_s) {
+                 output_s = create_tensor(tn(LLM_TENSOR_OUTPUT, "scale"), {1}, TENSOR_NOT_REQUIRED);
+             }
+             // input scale
+             if (!output_in_s) {
+                 output_in_s = create_tensor(tn(LLM_TENSOR_OUTPUT, "input_scale"), {1}, TENSOR_NOT_REQUIRED);
+             }
+         }
++        post_arch_tensors(ml);
+     }
+ 
+     ml.done_getting_tensors();
+ 
+     if (per_layer_tok_embd && ml.lazy.has(per_layer_tok_embd)) {
+         LLAMA_LOG_INFO("%s: enabling prefetch for '%s'\n", __func__, per_layer_tok_embd->name);
+ 
+         can_prefetch.insert(per_layer_tok_embd);
+@@ -3117,17 +3125,17 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                     // The main difference between hybrid architectures is the
+                     // layer filters, so pick the right one here
+                     llama_memory_hybrid::layer_filter_cb filter_attn = nullptr;
+                     llama_memory_hybrid::layer_filter_cb filter_recr = nullptr;
+                     // only the sparse-attention architectures use llama_memory_hybrid_idx
+                     // a null filter_idx means the GGUF has no indexer tensors
+                     llama_memory_hybrid::layer_filter_cb filter_idx  = nullptr;
+                     const bool needs_mem_idx = (arch == LLM_ARCH_QWEN4EXP);
+-                    if (arch == LLM_ARCH_FALCON_H1) {
++                    if (arch == LLM_ARCH_FALCON_H1 || arch == LLM_ARCH_INKLING2 || arch == LLM_ARCH_INKLING2_LOOP) {
+                         filter_attn = [&](uint32_t) { return true; };
+                         filter_recr = [&](uint32_t) { return true; };
+                     } else if (arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE) {
+                         filter_attn = [&](uint32_t il) {
+                             return !hparams.is_recr(il) && hparams.n_ff(il) == 0;
+                         };
+                         filter_recr = [&](uint32_t il) {
+                             return hparams.is_recr(il) && hparams.n_ff(il) == 0;
+@@ -3490,16 +3498,18 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
+         case LLM_ARCH_RWKV7:
+         case LLM_ARCH_ARWKV7:
+         case LLM_ARCH_WAVTOKENIZER_DEC:
+         case LLM_ARCH_NEMOTRON_H:
+         case LLM_ARCH_NEMOTRON_H_MOE:
+         case LLM_ARCH_KIMI_LINEAR:
+         case LLM_ARCH_KIMI_K3:
+         case LLM_ARCH_GLM5_NEXT:
++        case LLM_ARCH_INKLING2:
++        case LLM_ARCH_INKLING2_LOOP:
+             return LLAMA_ROPE_TYPE_NONE;
+ 
+         // use what we call a normal RoPE, operating on pairs of consecutive head values
+         case LLM_ARCH_LLAMA:
+         case LLM_ARCH_LLADA:
+         case LLM_ARCH_LLAMA4:
+         case LLM_ARCH_DECI:
+         case LLM_ARCH_BAICHUAN:
+diff --git a/src/llama-model.h b/src/llama-model.h
+index 89d5eff65..ee8833b0a 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -596,16 +596,34 @@ struct llama_layer {
+     struct ggml_tensor * ple_norm_key   = nullptr;
+     struct ggml_tensor * ple_norm_query = nullptr;
+     struct ggml_tensor * ple_norm_conv  = nullptr;
+     struct ggml_tensor * ple_conv1d     = nullptr;
+ 
+     // gemma4 layer output scale, reused for talkie embedding skip scale
+     struct ggml_tensor * out_scale = nullptr;
+ 
++    // inkling2
++    struct ggml_tensor * attn_rel         = nullptr;
++    struct ggml_tensor * attn_rel_bias    = nullptr;
++    struct ggml_tensor * attn_q_clip      = nullptr;
++    struct ggml_tensor * attn_rel_clip    = nullptr;
++    struct ggml_tensor * attn_sink_proj   = nullptr;
++    struct ggml_tensor * attn_q_inp_norm  = nullptr;
++    struct ggml_tensor * attn_k_inp_norm  = nullptr;
++    struct ggml_tensor * attn_v_inp_norm  = nullptr;
++    struct ggml_tensor * attn_k_conv      = nullptr;
++    struct ggml_tensor * attn_v_conv      = nullptr;
++    struct ggml_tensor * attn_k_conv_proj = nullptr;
++    struct ggml_tensor * attn_v_conv_proj = nullptr;
++    struct ggml_tensor * attn_post_conv   = nullptr;
++    struct ggml_tensor * attn_res_query   = nullptr;
++    struct ggml_tensor * ffn_post_conv    = nullptr;
++    struct ggml_tensor * ffn_res_query    = nullptr;
++
+     struct llama_layer_posnet posnet;
+ 
+     struct llama_layer_convnext convnext;
+ 
+     struct llama_layer_shortconv shortconv;
+ 
+     struct llama_layer_nextn nextn;
+ 
+@@ -678,16 +696,17 @@ struct llama_model {
+     struct ggml_tensor * tok_embd   = nullptr;
+     struct ggml_tensor * type_embd  = nullptr;
+     struct ggml_tensor * pos_embd   = nullptr;
+     struct ggml_tensor * tok_norm   = nullptr;
+     struct ggml_tensor * tok_norm_b = nullptr;
+ 
+     struct ggml_tensor * output_norm     = nullptr;
+     struct ggml_tensor * output_res_score = nullptr; // kimi-k3: final cross-layer residual mix
++    struct ggml_tensor * output_res_query = nullptr; // inkling2
+     struct ggml_tensor * output_norm_b   = nullptr;
+     struct ggml_tensor * output          = nullptr;
+     struct ggml_tensor * output_b        = nullptr;
+     struct ggml_tensor * output_norm_enc = nullptr;
+ 
+ 
+     // NVFP4 per-tensor scale2, input_scale for LM head
+     struct ggml_tensor * output_s    = nullptr;
+@@ -828,16 +847,17 @@ struct llama_model {
+     virtual void load_stats  (llama_model_loader & ml) = 0;
+     virtual void load_hparams(llama_model_loader & ml) = 0;
+     virtual void load_vocab  (llama_model_loader & ml) = 0;
+     virtual bool load_tensors(llama_model_loader & ml) = 0; // returns false if cancelled by progress_callback
+ 
+     // model must define these
+     virtual void load_arch_hparams(llama_model_loader & ml) = 0;
+     virtual void load_arch_tensors(llama_model_loader & ml) = 0;
++    virtual void post_arch_tensors(llama_model_loader &) {}
+     virtual std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const = 0;
+ 
+ protected:
+     llama_model_params params;
+ 
+     struct impl;
+     std::unique_ptr<impl> pimpl;
+ };
+diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
+index dd6d0e6b4..9ebe18a3d 100644
+--- a/src/llama-quant.cpp
++++ b/src/llama-quant.cpp
+@@ -310,16 +310,24 @@ static bool tensor_allows_quantization(const llama_model_quantize_params * param
+ 
+     // these are very small (e.g. 4x4)
+     quantize &= name.find("altup")  == std::string::npos;
+     quantize &= name.find("laurel") == std::string::npos;
+ 
+     // these are not too big so keep them as it is
+     quantize &= name.find("per_layer_model_proj") == std::string::npos;
+ 
++    // inkling2: short conv kernels, clip scales, residual mix queries and the relative bias projection
++    if (arch == LLM_ARCH_INKLING2 || arch == LLM_ARCH_INKLING2_LOOP) {
++        quantize &= name.find("_conv.weight")         == std::string::npos;
++        quantize &= name.find("_clip.weight")         == std::string::npos;
++        quantize &= name.find("_res_query.weight")    == std::string::npos;
++        quantize &= name.find("attn_rel_bias.weight") == std::string::npos;
++    }
++
+     // do not quantize positional embeddings and token types (BERT)
+     quantize &= name != LLM_TN(arch)(LLM_TENSOR_POS_EMBD,    "weight");
+     quantize &= name != LLM_TN(arch)(LLM_TENSOR_TOKEN_TYPES, "weight");
+ 
+     // do not quantize Mamba/Kimi's small conv1d weights
+     // NOTE: can't use LLM_TN here because the layer number is not known
+     quantize &= name.find("ssm_conv1d") == std::string::npos;
+     quantize &= name.find("shortconv.conv.weight") == std::string::npos;
+diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
+index dbadaf100..b5945b070 100644
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -2457,16 +2457,22 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
+                 pre_type = LLAMA_VOCAB_PRE_TYPE_QWEN2;
+             } else if (
+                 tokenizer_pre == "gpt-4o" ||
+                 tokenizer_pre == "llama4" ||
+                 tokenizer_pre == "kanana2" ||
+                 tokenizer_pre == "talkie") {
+                 pre_type = LLAMA_VOCAB_PRE_TYPE_GPT4O;
+                 clean_spaces = false;
++            } else if (
++                tokenizer_pre == "inkling2") {
++                pre_type = LLAMA_VOCAB_PRE_TYPE_GPT4O;
++                special_bos_id = LLAMA_TOKEN_NULL;
++                clean_spaces = false;
++                ignore_merges = true;
+             } else if (
+                 tokenizer_pre == "granite-embed-multi-97m") {
+                 pre_type = LLAMA_VOCAB_PRE_TYPE_GRANITE_EMB_MULTI;
+                 clean_spaces = false;
+                 ignore_merges = true;
+             } else if (
+                 tokenizer_pre == "tiny_aya" ||
+                 tokenizer_pre == "cohere2moe") {
+diff --git a/src/models/inkling2-loop.cpp b/src/models/inkling2-loop.cpp
+new file mode 100644
+index 000000000..9c288691e
+--- /dev/null
++++ b/src/models/inkling2-loop.cpp
+@@ -0,0 +1,124 @@
++#include "models.h"
++
++int llama_model_inkling2_loop::layer_phys(int il) const {
++    return il < n_phys ? il : core_start + (il - n_phys) % (core_end - core_start);
++}
++
++void llama_model_inkling2_loop::load_arch_hparams(llama_model_loader & ml) {
++    llama_model_inkling2::load_arch_hparams(ml);
++
++    ml.get_key(LLM_KV_LOOP_START,     core_start);
++    ml.get_key(LLM_KV_LOOP_END,       core_end);
++    ml.get_key(LLM_KV_LOOP_COUNT,     n_passes);
++    ml.get_key(LLM_KV_LOOP_GATE_RANK, gate_rank);
++    ml.get_key(LLM_KV_LOOP_VARYING,   varying, false);
++
++    n_phys = hparams.n_layer();
++    const uint32_t block = hparams.attn_res_block_size;
++    // a fixed loop needs at least 2 passes, a variable loop at least 1
++    if (n_passes < (varying ? 1u : 2u) || !gate_rank || !core_start || core_start >= core_end || core_end > (uint32_t) n_phys ||
++        core_start % block || core_end % block || hparams.n_layer_nextn) {
++        throw std::runtime_error(format("inkling2_loop: invalid loop core [%u, %u) with block size %u, %u passes or gate rank %u for %d layers",
++                core_start, core_end, block, n_passes, gate_rank, n_phys));
++    }
++    const size_t n_slot = n_phys + (size_t) (n_passes - 1)*(core_end - core_start);
++    if (n_slot > LLAMA_MAX_LAYERS) {
++        throw std::runtime_error(format("inkling2_loop: %zu cache slots exceed the maximum of %d", n_slot, LLAMA_MAX_LAYERS));
++    }
++
++    // expand to the cache slots before load_tensors() allocates the layers and the memory
++    hparams.n_layer_all = n_slot;
++    for (int il = n_phys; il < (int) n_slot; ++il) {
++        const int p = layer_phys(il);
++        hparams.n_head_arr[il]        = hparams.n_head_arr[p];
++        hparams.n_head_kv_arr[il]     = hparams.n_head_kv_arr[p];
++        hparams.n_ff_arr[il]          = hparams.n_ff_arr[p];
++        hparams.n_ff_exp_arr[il]      = hparams.n_ff_exp_arr[p];
++        hparams.n_expert_used_arr[il] = hparams.n_expert_used_arr[p];
++        hparams.is_swa_impl[il]       = hparams.is_swa_impl[p];
++        hparams.is_recr_impl[il]      = hparams.is_recr_impl[p];
++    }
++}
++
++void llama_model_inkling2_loop::load_arch_tensors(llama_model_loader & ml) {
++    llama_model_inkling2::load_arch_tensors(ml);
++
++    const int64_t n_embd = hparams.n_embd;
++    const int64_t rank   = gate_rank;
++    const llm_tensor down[LOOP_CTRL_COUNT]   = { LLM_TENSOR_LOOP_Q_CTRL_DOWN,   LLM_TENSOR_LOOP_K_CTRL_DOWN,   LLM_TENSOR_LOOP_V_CTRL_DOWN,   LLM_TENSOR_LOOP_FFN_CTRL_DOWN   };
++    const llm_tensor gain[LOOP_CTRL_COUNT]   = { LLM_TENSOR_LOOP_Q_CTRL_GAIN,   LLM_TENSOR_LOOP_K_CTRL_GAIN,   LLM_TENSOR_LOOP_V_CTRL_GAIN,   LLM_TENSOR_LOOP_FFN_CTRL_GAIN   };
++    const llm_tensor forget[LOOP_CTRL_COUNT] = { LLM_TENSOR_LOOP_Q_CTRL_FORGET, LLM_TENSOR_LOOP_K_CTRL_FORGET, LLM_TENSOR_LOOP_V_CTRL_FORGET, LLM_TENSOR_LOOP_FFN_CTRL_FORGET };
++
++    loop_layers.resize(core_end - core_start);
++    for (uint32_t il = core_start; il < core_end; ++il) {
++        auto & l = loop_layers[il - core_start];
++        // the q, k, v and ffn message queries
++        l.msg_query = create_tensor(tn(LLM_TENSOR_LOOP_MSG_QUERY, "weight", il), {n_embd, LOOP_CTRL_COUNT}, 0);
++        for (int c = 0; c < LOOP_CTRL_COUNT; ++c) {
++            l.ctrl_down[c]   = create_tensor(tn(down[c],   "weight", il), {2*n_embd, rank}, 0);
++            l.ctrl_gain[c]   = create_tensor(tn(gain[c],   "weight", il), {rank, n_embd}, 0);
++            l.ctrl_forget[c] = create_tensor(tn(forget[c], "weight", il), {rank, n_embd}, 0);
++        }
++    }
++}
++
++void llama_model_inkling2_loop::post_arch_tensors(llama_model_loader &) {
++    // share the physical weights, each cache slot keeps its own KV and conv state
++    for (int il = n_phys; il < (int) hparams.n_layer(); ++il) {
++        layers[il] = layers[layer_phys(il)];
++    }
++}
++
++std::unique_ptr<llm_graph_context> llama_model_inkling2_loop::build_arch_graph(const llm_graph_params & params) const {
++    return std::make_unique<graph>(*this, params);
++}
++
++llama_model_inkling2_loop::graph::graph(const llama_model_inkling2_loop & model, const llm_graph_params & params)
++    : llama_model_inkling2::graph(model, params, no_build{}) {
++    const auto & m = model;
++    const int start = m.core_start;
++    const int end   = m.core_end;
++
++    auto * cur = build_inputs();
++    std::vector<ggml_tensor *> blocks;
++
++    // DSpark target features are indexed by layer visit, not by cache slot
++    int visit = 0;
++
++    for (int il = 0; il < start; ++il) {
++        res->t_layer_inp[visit++] = cur;
++        cur = build_layer(il, il, cur, blocks);
++    }
++
++    // every pass starts from the prelude output
++    auto * prelude = cur;
++    const auto prelude_blocks = blocks;
++    for (uint32_t pass = 0; pass < m.n_passes; ++pass) {
++        // the bank of the previous pass: its blocks after the first core block, and its output
++        std::vector<ggml_tensor *> bank;
++        ggml_tensor * bank_out = nullptr;
++        if (pass > 0) {
++            bank.assign(blocks.begin() + prelude_blocks.size() + 1, blocks.end());
++            bank_out = cur;
++            cur = prelude;
++            blocks = prelude_blocks;
++        }
++        for (int ip = start; ip < end; ++ip) {
++            const int il = pass == 0 ? ip : m.n_phys + (pass - 1)*(end - start) + (ip - start);
++            res->t_layer_inp[visit++] = cur;
++            if (pass == 0) {
++                cur = build_layer(il, ip, cur, blocks);
++                continue;
++            }
++            const auto & loop = m.loop_layers[ip - start];
++            cur = build_layer(il, ip, cur, blocks, mix(bank, bank_out, loop.msg_query), &loop);
++        }
++    }
++
++    for (int il = end; il < m.n_phys; ++il) {
++        res->t_layer_inp[visit++] = cur;
++        cur = build_layer(il, il, cur, blocks);
++    }
++    GGML_ASSERT(visit == n_layer);
++    build_output(cur, blocks);
++}
+diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
+new file mode 100644
+index 000000000..2164cc0b5
+--- /dev/null
++++ b/src/models/inkling2.cpp
+@@ -0,0 +1,497 @@
++#include "models.h"
++#include "../llama-memory-hybrid-iswa.h"
++
++void llama_model_inkling2::load_arch_hparams(llama_model_loader & ml) {
++    ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
++    ml.get_key(LLM_KV_ATTENTION_QK_CLIP,           hparams.f_qk_clip);
++    ml.get_key(LLM_KV_ATTN_RES_BLOCK_SIZE,         hparams.attn_res_block_size);
++    ml.get_key(LLM_KV_SHORTCONV_L_CACHE,           hparams.n_shortconv_l_cache);
++
++    // relative-position bias, and the log-scaled positions of the full-attention layers
++    ml.get_key(LLM_KV_ATTENTION_RELATIVE_LENGTH, hparams.n_relative);
++    ml.get_key(LLM_KV_ATTENTION_RELATIVE_EXTENT, hparams.n_relative_extent);
++    ml.get_key(LLM_KV_ATTENTION_RELATIVE_CLIP,   hparams.f_relative_clip);
++    ml.get_key(LLM_KV_ATTENTION_LOG_SCALE_FLOOR, hparams.n_log_scale_floor);
++    ml.get_key(LLM_KV_ATTENTION_LOG_SCALE_ALPHA, hparams.f_log_scale_alpha);
++
++    // the embedding and output tensors are padded past the vocabulary
++    ml.get_key(LLM_KV_VOCAB_SIZE,          hparams.n_vocab_padded);
++    ml.get_key(LLM_KV_VOCAB_SIZE_UNPADDED, hparams.n_vocab_unpadded);
++
++    // MoE
++    ml.get_key_or_arr(LLM_KV_EXPERT_FEED_FORWARD_LENGTH, hparams.n_ff_exp_arr, hparams.n_layer_all);
++
++    ml.get_key(LLM_KV_ACTIVATION_SITU_BETA,        hparams.situ_beta);
++    ml.get_key(LLM_KV_ACTIVATION_SITU_LINEAR_BETA, hparams.situ_linear_beta);
++    ml.get_key(LLM_KV_EXPERT_WEIGHTS_SCALE,        hparams.expert_weights_scale, false);
++
++    hparams.f_final_logit_softcapping = 0.0f;
++    ml.get_key(LLM_KV_FINAL_LOGIT_SOFTCAPPING, hparams.f_final_logit_softcapping, false);
++
++    // sliding window
++    ml.get_key(LLM_KV_ATTENTION_SLIDING_WINDOW,         hparams.n_swa);
++    ml.get_arr(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, hparams.is_swa_impl);
++
++    uint32_t n_pattern = 0;
++    ml.get_arr_n(LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN, n_pattern);
++
++    if (n_pattern != hparams.n_layer() || !hparams.n_relative || !hparams.n_relative_extent || !hparams.n_swa ||
++        !hparams.attn_res_block_size || !hparams.n_log_scale_floor || hparams.n_shortconv_l_cache < 2 ||
++        hparams.n_shortconv_l_cache > 64 || hparams.n_relative_extent > INT32_MAX || hparams.n_swa > INT32_MAX ||
++        !hparams.n_vocab_unpadded || hparams.n_vocab_unpadded > hparams.n_vocab_padded) {
++        throw std::runtime_error("inkling2: invalid dimensions, vocabulary, or layer pattern");
++    }
++
++    for (float value : {hparams.f_norm_rms_eps, hparams.f_qk_clip, hparams.f_relative_clip, hparams.situ_beta, hparams.situ_linear_beta}) {
++        if (!std::isfinite(value) || value <= 0.0f) {
++            throw std::runtime_error("inkling2: normalization, clipping and scaling parameters must be finite and positive");
++        }
++    }
++
++    if (!std::isfinite(hparams.f_log_scale_alpha) || hparams.f_log_scale_alpha < 0.0f) {
++        throw std::runtime_error("inkling2: invalid logarithmic scale");
++    }
++
++    hparams.swa_type                = LLAMA_SWA_TYPE_STANDARD;
++    hparams.expert_router_f32       = true;
++    hparams.expert_weights_norm_eps = 1e-20f;
++
++    // no RoPE, the relative-position bias carries the positions
++    hparams.rope_pattern.fill(false);
++
++    // the convolution state keeps K, V, the attention output and the FFN output of the widest layer
++    uint64_t n_channels_max = 0;
++
++    for (uint32_t il = 0; il < hparams.n_layer(); ++il) {
++        if (!hparams.n_head_kv(il) || hparams.n_head(il) % hparams.n_head_kv(il) ||
++            hparams.n_embd_head_k(il) != hparams.n_embd_head_v(il) || !hparams.n_expert_used(il) ||
++            hparams.n_expert_used(il) > hparams.n_expert || !hparams.n_ff_exp(il)) {
++            throw std::runtime_error("inkling2: invalid attention or expert dimensions");
++        }
++
++        n_channels_max = std::max<uint64_t>(n_channels_max, 2ull * hparams.n_embd_k_gqa(il) + 2ull * hparams.n_embd);
++    }
++
++    if (n_channels_max * (hparams.n_shortconv_l_cache - 1) > UINT32_MAX) {
++        throw std::runtime_error("inkling2: convolution state is too large");
++    }
++
++    hparams.n_sconv_channels = n_channels_max;
++
++    type = LLM_TYPE_UNKNOWN;
++}
++
++void llama_model_inkling2::load_arch_tensors(llama_model_loader &) {
++    LLAMA_LOAD_LOCALS;
++
++    if (hparams.n_vocab_unpadded != vocab.n_tokens()) {
++        throw std::runtime_error("inkling2: tokenizer size must equal the unpadded vocabulary size");
++    }
++
++    const int64_t n_vocab_padded = hparams.n_vocab_padded;
++    const int64_t n_rel          = hparams.n_relative;
++    const int64_t n_conv         = hparams.n_shortconv_l_cache;
++
++    tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD,      "weight"),    {n_embd, n_vocab_padded}, 0);
++    tok_norm = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD_NORM, "weight", 0), {n_embd}, 0);
++
++    // output
++    output           = create_tensor(tn(LLM_TENSOR_OUTPUT,           "weight"), {n_embd, n_vocab_padded}, 0);
++    output_norm      = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM,      "weight"), {n_embd}, 0);
++    output_res_query = create_tensor(tn(LLM_TENSOR_OUTPUT_RES_QUERY, "weight"), {n_embd}, 0);
++
++    for (int i = 0; i < n_layer_phys(); ++i) {
++        auto & layer = layers[i];
++
++        const int64_t n_head      = hparams.n_head(i);
++        const int64_t n_head_kv   = hparams.n_head_kv(i);
++        const int64_t n_embd_head = hparams.n_embd_head_k(i);
++        const int64_t n_ff_exp    = hparams.n_ff_exp(i);
++        const int64_t n_extent    = hparams.is_swa(i) ? hparams.n_swa : hparams.n_relative_extent;
++
++        // attention
++        layer.wq        = create_tensor(tn(LLM_TENSOR_ATTN_Q,    "weight", i), {n_embd, n_embd_head*n_head}, 0);
++        layer.wk        = create_tensor(tn(LLM_TENSOR_ATTN_K,    "weight", i), {n_embd, n_embd_head*n_head_kv}, 0);
++        layer.wv        = create_tensor(tn(LLM_TENSOR_ATTN_V,    "weight", i), {n_embd, n_embd_head*n_head_kv}, 0);
++        layer.wo        = create_tensor(tn(LLM_TENSOR_ATTN_OUT,  "weight", i), {n_embd_head*n_head, n_embd}, 0);
++        layer.wqkv_gate = create_tensor(tn(LLM_TENSOR_ATTN_GATE, "weight", i), {n_embd, n_embd_head*n_head}, 0);
++
++        layer.attn_q_clip    = create_tensor(tn(LLM_TENSOR_ATTN_Q_CLIP,    "weight", i), {n_embd_head, n_head}, 0);
++        layer.attn_sink_proj = create_tensor(tn(LLM_TENSOR_ATTN_SINK_PROJ, "weight", i), {n_embd, n_head}, 0);
++
++        // relative-position bias
++        layer.attn_rel      = create_tensor(tn(LLM_TENSOR_ATTN_REL,      "weight", i), {n_embd, n_rel*n_head}, 0);
++        layer.attn_rel_bias = create_tensor(tn(LLM_TENSOR_ATTN_REL_BIAS, "weight", i), {n_rel, n_extent}, 0);
++        layer.attn_rel_clip = create_tensor(tn(LLM_TENSOR_ATTN_REL_CLIP, "weight", i), {n_rel, n_head}, 0);
++
++        // short convolutions
++        layer.attn_k_conv    = create_tensor(tn(LLM_TENSOR_ATTN_K_CONV,    "weight", i), {n_conv, n_embd_head*n_head_kv}, 0);
++        layer.attn_v_conv    = create_tensor(tn(LLM_TENSOR_ATTN_V_CONV,    "weight", i), {n_conv, n_embd_head*n_head_kv}, 0);
++        layer.attn_post_conv = create_tensor(tn(LLM_TENSOR_ATTN_POST_CONV, "weight", i), {n_conv, n_embd}, 0);
++        layer.ffn_post_conv  = create_tensor(tn(LLM_TENSOR_FFN_POST_CONV,  "weight", i), {n_conv, n_embd}, 0);
++
++        if (hparams.is_swa(i)) {
++            layer.attn_norm = create_tensor(tn(LLM_TENSOR_ATTN_NORM, "weight", i), {n_embd}, 0);
++        } else {
++            // full-attention layers: separate Q, K and V input norms, and input-dependent taps for the K and V convolutions
++            layer.attn_q_inp_norm  = create_tensor(tn(LLM_TENSOR_ATTN_Q_INP_NORM,  "weight", i), {n_embd}, 0);
++            layer.attn_k_inp_norm  = create_tensor(tn(LLM_TENSOR_ATTN_K_INP_NORM,  "weight", i), {n_embd}, 0);
++            layer.attn_v_inp_norm  = create_tensor(tn(LLM_TENSOR_ATTN_V_INP_NORM,  "weight", i), {n_embd}, 0);
++            layer.attn_k_conv_proj = create_tensor(tn(LLM_TENSOR_ATTN_K_CONV_PROJ, "weight", i), {n_embd, n_conv*n_head_kv}, 0);
++            layer.attn_v_conv_proj = create_tensor(tn(LLM_TENSOR_ATTN_V_CONV_PROJ, "weight", i), {n_embd, n_conv*n_head_kv}, 0);
++        }
++
++        // block attention residuals
++        if (i > 0) {
++            layer.attn_res_query = create_tensor(tn(LLM_TENSOR_ATTN_RES_QUERY, "weight", i), {n_embd, hparams.is_swa(i) ? 1 : 3}, 0);
++        }
++        layer.ffn_res_query = create_tensor(tn(LLM_TENSOR_FFN_RES_QUERY, "weight", i), {n_embd}, 0);
++
++        // MoE
++        layer.ffn_norm         = create_tensor(tn(LLM_TENSOR_FFN_NORM,         "weight", i), {n_embd}, 0);
++        layer.ffn_gate_inp     = create_tensor(tn(LLM_TENSOR_FFN_GATE_INP,     "weight", i), {n_embd, n_expert}, 0);
++        layer.ffn_exp_probs_b  = create_tensor(tn(LLM_TENSOR_FFN_EXP_PROBS_B,  "bias",   i), {n_expert}, TENSOR_NOT_REQUIRED);
++        layer.ffn_gate_up_exps = create_tensor(tn(LLM_TENSOR_FFN_GATE_UP_EXPS, "weight", i), {n_embd, 2*n_ff_exp, n_expert}, 0);
++        layer.ffn_down_exps    = create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS,    "weight", i), {n_ff_exp, n_embd, n_expert}, 0);
++    }
++}
++
++std::unique_ptr<llm_graph_context> llama_model_inkling2::build_arch_graph(const llm_graph_params & params) const {
++    return std::make_unique<graph>(*this, params);
++}
++
++// scale each row down to an L2 norm of at most threshold, after the optional per-channel scale
++ggml_tensor * llama_model_inkling2::graph::clip(ggml_tensor * cur, ggml_tensor * scale, float threshold) {
++    if (scale) {
++        cur = ggml_mul(ctx0, cur, scale);
++    }
++
++    // x*min(1, t/|x|) = t*x/max(|x|, t), and l2_norm(x, eps) = x/max(|x|, eps)
++    return ggml_scale(ctx0, ggml_l2_norm(ctx0, cur, threshold), threshold);
++}
++
++// the normalized states of list, last first: [norm(l_n-1), ..., norm(l_0)]
++// the stacks are kept per graph, so each block is normalized and copied once and not again for every later mix
++ggml_tensor * llama_model_inkling2::graph::mix_stack(const std::vector<ggml_tensor *> & list) {
++    const auto it = mix_stacks.find(list);
++    if (it != mix_stacks.end()) {
++        return it->second;
++    }
++
++    ggml_tensor * res = ggml_rms_norm(ctx0, ggml_reshape_3d(ctx0, list.back(), n_embd, 1, n_tokens), 1e-6f);
++    if (list.size() > 1) {
++        res = ggml_concat(ctx0, res, mix_stack(std::vector<ggml_tensor *>(list.begin(), list.end() - 1)), 1);
++    }
++
++    return mix_stacks[list] = res;
++}
++
++// attention over the depth: mix the earlier block outputs and cur with learned queries
++ggml_tensor * llama_model_inkling2::graph::mix(const std::vector<ggml_tensor *> & blocks, ggml_tensor * cur, ggml_tensor * query) {
++    // [norm(b_n-1), ..., norm(b_0), norm(cur)]
++    ggml_tensor * states = mix_stack({cur});
++    if (!blocks.empty()) {
++        states = ggml_concat(ctx0, mix_stack(blocks), states, 1);
++    }
++
++    // one token needs no copy of the queries
++    ggml_tensor * queries = n_tokens == 1 ? query :
++        ggml_repeat(ctx0, query, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, n_embd, query->ne[1], n_tokens));
++
++    ggml_tensor * scores = ggml_mul_mat(ctx0, states, queries);
++    scores = ggml_soft_max_ext(ctx0, scores, nullptr, 1.0f/sqrtf(n_embd), 0.0f);
++
++    return ggml_mul_mat(ctx0, scores, ggml_cont(ctx0, ggml_transpose(ctx0, states))); // [n_queries, n_embd, n_tokens]
++}
++
++// causal short convolution with a residual; dynamic adds input-dependent taps per head
++// the last n_conv - 1 inputs of each sequence live in the recurrent state at channel offset `offset`
++ggml_tensor * llama_model_inkling2::graph::convolve(
++        ggml_tensor * cur,
++        ggml_tensor * weight,
++        ggml_tensor * dynamic,
++        ggml_tensor * state,
++        ggml_tensor * history,
++        llm_graph_input_rs * inp,
++        int64_t offset) {
++    const int64_t n_conv       = hparams.n_shortconv_l_cache;
++    const int64_t n_channels   = cur->ne[0];
++    const int64_t n_seq_tokens = ubatch.n_seq_tokens;
++    const int64_t n_seqs       = ubatch.n_seqs;
++
++    ggml_tensor * past = ggml_view_3d(ctx0, history, n_conv - 1, n_channels, n_seqs, history->nb[1], history->nb[2], offset*history->nb[1]);
++
++    ggml_tensor * x = ggml_transpose(ctx0, ggml_reshape_3d(ctx0, cur, n_channels, n_seq_tokens, n_seqs));
++    x = ggml_concat(ctx0, past, x, 0);
++
++    {
++        ggml_tensor * last = ggml_view_3d(ctx0, x,
++                n_conv - 1, n_channels, n_seqs,
++                x->nb[1], x->nb[2],
++                ggml_row_size(x->type, n_seq_tokens));
++        ggml_tensor * cell = ggml_view_2d(ctx0, state,
++                (n_conv - 1)*n_channels, n_seqs,
++                state->nb[1],
++                inp->mctx->get_head()*state->nb[1] + offset*(n_conv - 1)*ggml_element_size(state));
++        ggml_build_forward_expand(gf, ggml_cpy(ctx0, last, cell));
++    }
++
++    ggml_tensor * out = ggml_ssm_conv(ctx0, x, weight);
++    out = ggml_reshape_2d(ctx0, out, n_channels, n_tokens);
++
++    if (dynamic) {
++        const int64_t n_heads = dynamic->ne[0]/n_conv;
++
++        dynamic = ggml_reshape_3d(ctx0, dynamic, n_conv, n_heads, n_tokens);
++
++        for (int64_t lag = 0; lag < n_conv; ++lag) {
++            ggml_tensor * tap    = ggml_view_3d(ctx0, dynamic, 1, n_heads, n_tokens, dynamic->nb[1], dynamic->nb[2], lag*dynamic->nb[0]);
++            ggml_tensor * window = ggml_view_3d(ctx0, x, n_seq_tokens, n_channels, n_seqs, x->nb[1], x->nb[2], (n_conv - 1 - lag)*x->nb[0]);
++
++            window = ggml_cont(ctx0, ggml_transpose(ctx0, window));
++            window = ggml_reshape_3d(ctx0, window, n_channels/n_heads, n_heads, n_tokens);
++
++            ggml_tensor * term = ggml_reshape_2d(ctx0, ggml_mul(ctx0, window, tap), n_channels, n_tokens);
++
++            out = ggml_add(ctx0, out, term);
++        }
++    }
++
++    return ggml_scale(ctx0, ggml_add(ctx0, cur, out), 1.0f/sqrtf((dynamic ? 2 : 1)*n_conv + 1));
++}
++
++// mix a cross-pass message into a looped layer input: (1 - forget)*cur + gain*message, both gated on cur and message
++ggml_tensor * llama_model_inkling2::graph::control(ggml_tensor * cur, ggml_tensor * message, const loop_layer & loop, int ctrl) {
++    // cur and message as two rows of one rms_norm, then side by side: [norm(cur); norm(message)]
++    ggml_tensor * gate = ggml_concat(ctx0, ggml_reshape_3d(ctx0, cur, n_embd, 1, n_tokens), ggml_reshape_3d(ctx0, message, n_embd, 1, n_tokens), 1);
++    gate = ggml_reshape_2d(ctx0, ggml_rms_norm(ctx0, gate, 1e-6f), 2*n_embd, n_tokens);
++    gate = build_lora_mm(loop.ctrl_down[ctrl], gate);
++
++    ggml_tensor * gain   = ggml_tanh(ctx0, build_lora_mm(loop.ctrl_gain[ctrl],   gate));
++    ggml_tensor * forget = ggml_tanh(ctx0, build_lora_mm(loop.ctrl_forget[ctrl], gate));
++
++    return ggml_add(ctx0, ggml_sub(ctx0, cur, ggml_mul(ctx0, forget, cur)), ggml_mul(ctx0, gain, message));
++}
++
++ggml_tensor * llama_model_inkling2::graph::build_inputs() {
++    inp  = build_inp_mem_hybrid_iswa_rel(hparams.n_relative_extent, hparams.n_swa);
++    attn = inp->get_attn();
++    recr = inp->get_recr();
++
++    ggml_tensor * inp_pos = build_inp_pos();
++    inp_out_ids = build_inp_out_ids();
++
++    ggml_tensor * cur = build_inp_embd(model.tok_embd);
++
++    // log-scaled positions: 1 + alpha*log(max(1, (pos + 1)/floor)), multiplies q and r of the full-attention layers
++    tau = ggml_scale_bias(ctx0, ggml_cast(ctx0, inp_pos, GGML_TYPE_F32), 1.0f, 1.0f);
++    tau = ggml_log(ctx0, ggml_clamp(ctx0, ggml_scale(ctx0, tau, 1.0f/hparams.n_log_scale_floor), 1.0f, INFINITY));
++    tau = ggml_reshape_3d(ctx0, ggml_scale_bias(ctx0, tau, hparams.f_log_scale_alpha, 1.0f), 1, 1, n_tokens);
++
++    // important: do not normalize raw embeddings input (i.e. encoded image embeddings)
++    if (ubatch.token) {
++        cur = build_norm(cur, model.tok_norm, nullptr, LLM_NORM_RMS, -1);
++    }
++
++    return cur;
++}
++
++ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tensor * cur, std::vector<ggml_tensor *> & blocks,
++        ggml_tensor * messages, const loop_layer * loop) {
++    GGML_ASSERT(!messages == !loop);
++
++    const auto & layer = model.layers[il];
++
++    const bool    is_swa       = hparams.is_swa(il);
++    const int64_t n_head       = hparams.n_head(il);
++    const int64_t n_head_kv    = hparams.n_head_kv(il);
++    const int64_t n_embd_head  = hparams.n_embd_head_k(il);
++    const int64_t n_embd_k_gqa = n_embd_head*n_head_kv;
++
++    // the message of controller ctrl, [n_embd, n_tokens]
++    auto message = [&](int ctrl) {
++        return ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_view_3d(ctx0, messages, 1, n_embd, n_tokens, messages->nb[1], messages->nb[2], ctrl*messages->nb[0])), n_embd, n_tokens);
++    };
++
++    ggml_tensor * state   = recr->mctx->get_r_l(il);
++    ggml_tensor * history = build_rs(recr, state, hparams.n_embd_r(), ubatch.n_seqs);
++    history = ggml_reshape_3d(ctx0, history, hparams.n_shortconv_l_cache - 1, hparams.n_sconv_channels, ubatch.n_seqs);
++
++    ggml_tensor * inpSA = cur;
++
++    // attention inputs: SWA layers mix one, full-attention layers one each for Q, K and V
++    ggml_tensor * inputs[3] = {cur, cur, cur};
++    if (layer.attn_res_query) {
++        ggml_tensor * mixed = mix(blocks, cur, layer.attn_res_query);
++        for (int j = 0; j < 3; ++j) {
++            inputs[j] = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_view_3d(ctx0, mixed, 1, n_embd, n_tokens, mixed->nb[1], mixed->nb[2], (is_swa ? 0 : j)*mixed->nb[0])), n_embd, n_tokens);
++        }
++    }
++
++    if (messages) {
++        // the messages make the Q, K and V inputs of a SWA layer differ
++        for (int j = 0; j < 3; ++j) {
++            inputs[j] = control(inputs[j], message(LOOP_CTRL_Q + j), *loop, LOOP_CTRL_Q + j);
++        }
++    }
++
++    if (is_swa && messages) {
++        for (int j = 0; j < 3; ++j) {
++            inputs[j] = build_norm(inputs[j], layer.attn_norm, nullptr, LLM_NORM_RMS, il);
++        }
++    } else if (is_swa) {
++        inputs[0] = build_norm(inputs[0], layer.attn_norm, nullptr, LLM_NORM_RMS, il);
++        inputs[1] = inputs[2] = inputs[0];
++    } else {
++        inputs[0] = build_norm(inputs[0], layer.attn_q_inp_norm, nullptr, LLM_NORM_RMS, il);
++        inputs[1] = build_norm(inputs[1], layer.attn_k_inp_norm, nullptr, LLM_NORM_RMS, il);
++        inputs[2] = build_norm(inputs[2], layer.attn_v_inp_norm, nullptr, LLM_NORM_RMS, il);
++    }
++
++    // self-attention
++    {
++        ggml_tensor * Qcur = build_lora_mm(layer.wq, inputs[0]);
++        ggml_tensor * Kcur = convolve(build_lora_mm(layer.wk, inputs[1]), layer.attn_k_conv,
++                is_swa ? nullptr : build_lora_mm(layer.attn_k_conv_proj, inputs[1]), state, history, recr, 0);
++        ggml_tensor * Vcur = convolve(build_lora_mm(layer.wv, inputs[2]), layer.attn_v_conv,
++                is_swa ? nullptr : build_lora_mm(layer.attn_v_conv_proj, inputs[2]), state, history, recr, n_embd_k_gqa);
++        ggml_tensor * Rcur = build_lora_mm(layer.attn_rel, inputs[0]);
++
++        Qcur = clip(ggml_reshape_3d(ctx0, Qcur, n_embd_head, n_head,    n_tokens), layer.attn_q_clip, hparams.f_qk_clip);
++        Kcur = clip(ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens), nullptr,           hparams.f_qk_clip);
++        Vcur = ggml_rms_norm(ctx0, ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens), hparams.f_norm_rms_eps);
++        Rcur = clip(ggml_reshape_3d(ctx0, Rcur, hparams.n_relative, n_head, n_tokens), layer.attn_rel_clip, hparams.f_relative_clip);
++
++        if (!is_swa) {
++            Qcur = ggml_mul(ctx0, Qcur, tau);
++            Rcur = ggml_mul(ctx0, Rcur, tau);
++        }
++
++        cb(Qcur, "Qcur", il);
++        cb(Kcur, "Kcur", il);
++        cb(Vcur, "Vcur", il);
++        cb(Rcur, "Rcur", il);
++
++        ggml_tensor * rel_pos = is_swa ? inp->self_rel_pos_swa : inp->self_rel_pos;
++
++        const int64_t n_stream = (is_swa ? attn->self_kq_mask_swa : attn->self_kq_mask)->ne[3];
++        const int64_t n_kv     = rel_pos->ne[0];
++
++        ggml_tensor * sinks = build_lora_mm(layer.attn_sink_proj, inputs[0]);
++
++        // project r on the bias table first, then gather by distance: only the gathered bias is n_kv x n_tokens x n_head
++        ggml_tensor * table = ggml_mul_mat(ctx0, ggml_pad(ctx0, layer.attn_rel_bias, 0, 1, 0, 0), Rcur);
++
++        // the sink logit t is per query: exp(s - t)/(1 + sum(exp(s - t))) = exp(s)/(exp(t) + sum(exp(s))), with a zero sink
++        table = ggml_sub(ctx0, table, ggml_reshape_3d(ctx0, sinks, 1, n_head, n_tokens));
++        table = ggml_cont(ctx0, ggml_permute(ctx0, table, 1, 0, 2, 3));
++
++        ggml_tensor * kq_b = ggml_get_rows(ctx0, table, rel_pos);
++        kq_b = ggml_reshape_4d(ctx0, kq_b, n_head, n_kv, n_tokens/n_stream, n_stream);
++        kq_b = ggml_cont(ctx0, ggml_permute(ctx0, kq_b, 2, 0, 1, 3));
++        cb(kq_b, "kq_b", il);
++
++        // one zero tensor per head count for the whole graph
++        ggml_tensor *& zero = zero_sinks[n_head];
++        if (!zero) {
++            zero = ggml_fill(ctx0, ggml_new_tensor_1d(ctx0, GGML_TYPE_F32, n_head), 0.0f);
++        }
++        sinks = zero;
++
++        cur = build_attn(inp,
++                nullptr, nullptr, nullptr,
++                Qcur, Kcur, Vcur, kq_b, sinks, 1.0f/sqrtf(n_embd_head), il);
++
++        cur = ggml_mul(ctx0, cur, ggml_sigmoid(ctx0, build_lora_mm(layer.wqkv_gate, inputs[0])));
++        cur = convolve(build_lora_mm(layer.wo, cur), layer.attn_post_conv, nullptr, state, history, recr, 2*n_embd_k_gqa);
++        cb(cur, "attn_out", il);
++    }
++
++    // the first layer of each block starts a new residual stream, the earlier one joins the mixed blocks
++    if (ip % hparams.attn_res_block_size == 0) {
++        blocks.push_back(inpSA);
++    } else {
++        cur = ggml_add(ctx0, inpSA, cur);
++    }
++
++    ggml_tensor * ffn_inp = cur;
++    cb(ffn_inp, "ffn_inp", il);
++
++    // MoE
++    cur = ggml_reshape_2d(ctx0, mix(blocks, cur, layer.ffn_res_query), n_embd, n_tokens);
++    if (messages) {
++        cur = control(cur, message(LOOP_CTRL_FFN), *loop, LOOP_CTRL_FFN);
++    }
++    cur = build_norm(cur, layer.ffn_norm, nullptr, LLM_NORM_RMS, il);
++
++    cur = build_moe_ffn(cur,
++            layer.ffn_gate_inp,
++            nullptr,
++            nullptr,
++            layer.ffn_down_exps,
++            layer.ffn_exp_probs_b,
++            hparams.n_expert,
++            hparams.n_expert_used(il),
++            LLM_FFN_SITU, true,
++            hparams.expert_weights_scale,
++            LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
++            il,
++            nullptr,
++            layer.ffn_gate_up_exps,
++            layer.ffn_up_exps_s,
++            nullptr,
++            layer.ffn_down_exps_s);
++
++    cur = convolve(cur, layer.ffn_post_conv, nullptr, state, history, recr, 2*n_embd_k_gqa + n_embd);
++    cb(cur, "ffn_out", il);
++
++    cur = ggml_add(ctx0, ffn_inp, cur);
++    cb(cur, "l_out", il);
++
++    return cur;
++}
++
++void llama_model_inkling2::graph::build_output(ggml_tensor * cur, const std::vector<ggml_tensor *> & blocks) {
++    cur = ggml_reshape_2d(ctx0, mix(blocks, cur, model.output_res_query), n_embd, n_tokens);
++    cur = build_norm(cur, model.output_norm, nullptr, LLM_NORM_RMS, -1);
++
++    // DSpark target features: the last one is the final norm output of every token
++    res->t_layer_inp[n_layer] = cur;
++
++    if (inp_out_ids) {
++        cur = ggml_get_rows(ctx0, cur, inp_out_ids);
++    }
++
++    cb(cur, "result_norm", -1);
++    res->t_embd = cur;
++
++    // lm_head
++    cur = build_lora_mm(model.output, cur);
++    ggml_prec_set_acc(cur, GGML_PREC_F32);
++
++    if (hparams.f_final_logit_softcapping != 0.0f) {
++        const float cap = hparams.f_final_logit_softcapping;
++
++        cur = ggml_scale(ctx0, ggml_tanh(ctx0, ggml_scale(ctx0, cur, 1.0f/cap)), cap);
++    }
++
++    // drop the padded vocabulary
++    cur = ggml_cont(ctx0, ggml_view_2d(ctx0, cur, hparams.n_vocab_unpadded, cur->ne[1], cur->nb[1], 0));
++
++    cb(cur, "result_output", -1);
++    res->t_logits = cur;
++}
++
++llama_model_inkling2::graph::graph(const llama_model_inkling2 & model, const llm_graph_params & params)
++    : llm_graph_context(params), model(model) {
++    ggml_tensor * cur = build_inputs();
++
++    std::vector<ggml_tensor *> blocks;
++    for (int il = 0; il < n_layer; ++il) {
++        // DSpark target features: the partial block at the layer input
++        res->t_layer_inp[il] = cur;
++        cur = build_layer(il, il, cur, blocks);
++    }
++
++    build_output(cur, blocks);
++}
+diff --git a/src/models/models.h b/src/models/models.h
+index 03dd699d2..520397940 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -2227,16 +2227,107 @@ struct llama_model_falcon_h1 : public llama_model_base {
+     struct graph : public llm_build_mamba_base {
+         graph(const llama_model & model, const llm_graph_params & params);
+     };
+ 
+     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+ };
+ 
+ 
++struct llama_model_inkling2 : public llama_model_base {
++    llama_model_inkling2(const struct llama_model_params & params) : llama_model_base(params) {}
++    void load_arch_hparams(llama_model_loader & ml) override;
++    void load_arch_tensors(llama_model_loader & ml) override;
++
++    // the layers stored in the file
++    virtual int n_layer_phys() const { return hparams.n_layer(); }
++
++    // message controllers of the q, k, v and ffn inputs of a looped layer (inkling2_loop)
++    enum { LOOP_CTRL_Q, LOOP_CTRL_K, LOOP_CTRL_V, LOOP_CTRL_FFN, LOOP_CTRL_COUNT };
++
++    struct loop_layer {
++        ggml_tensor * msg_query = nullptr;
++        ggml_tensor * ctrl_down[LOOP_CTRL_COUNT]   = {};
++        ggml_tensor * ctrl_gain[LOOP_CTRL_COUNT]   = {};
++        ggml_tensor * ctrl_forget[LOOP_CTRL_COUNT] = {};
++    };
++
++    struct graph : public llm_graph_context {
++        graph(const llama_model_inkling2 & model, const llm_graph_params & params);
++        ggml_tensor * mix(const std::vector<ggml_tensor *> & blocks, ggml_tensor * cur, ggml_tensor * query);
++        ggml_tensor * clip(ggml_tensor * cur, ggml_tensor * scale, float threshold);
++        ggml_tensor * convolve(
++                ggml_tensor * cur,
++                ggml_tensor * weight,
++                ggml_tensor * dynamic,
++                ggml_tensor * state,
++                ggml_tensor * history,
++                llm_graph_input_rs * inp,
++                int64_t offset);
++        ggml_tensor * control(ggml_tensor * cur, ggml_tensor * message, const loop_layer & loop, int ctrl);
++
++    protected:
++        const llama_model_inkling2 & model;
++
++        // the helpers alone, a derived graph builds its own body
++        struct no_build {};
++        graph(const llama_model_inkling2 & model, const llm_graph_params & params, no_build)
++            : llm_graph_context(params), model(model) {}
++
++        // the inputs and the token embeddings
++        ggml_tensor * build_inputs();
++        // cache slot il of physical layer ip; messages [LOOP_CTRL_COUNT, n_embd, n_tokens] are mixed into its inputs
++        ggml_tensor * build_layer(int il, int ip, ggml_tensor * cur, std::vector<ggml_tensor *> & blocks,
++                ggml_tensor * messages = nullptr, const loop_layer * loop = nullptr);
++        void build_output(ggml_tensor * cur, const std::vector<ggml_tensor *> & blocks);
++
++        llm_graph_input_mem_hybrid_iswa_rel * inp  = nullptr;
++        llm_graph_input_attn_kv_iswa        * attn = nullptr;
++        llm_graph_input_rs                  * recr = nullptr;
++
++        ggml_tensor * inp_out_ids = nullptr;
++        ggml_tensor * tau         = nullptr; // log-scaled positions
++
++        // the normalized state stacks of mix(), keyed by their tensors
++        ggml_tensor * mix_stack(const std::vector<ggml_tensor *> & list);
++        std::map<std::vector<ggml_tensor *>, ggml_tensor *> mix_stacks;
++
++        std::map<int64_t, ggml_tensor *> zero_sinks; // by head count
++    };
++
++    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
++};
++
++// the cache slots after the physical layers repeat the core [core_start, core_end) for each later pass
++struct llama_model_inkling2_loop : public llama_model_inkling2 {
++    llama_model_inkling2_loop(const struct llama_model_params & params) : llama_model_inkling2(params) {}
++    void load_arch_hparams(llama_model_loader & ml) override;
++    void load_arch_tensors(llama_model_loader & ml) override;
++    void post_arch_tensors(llama_model_loader & ml) override;
++
++    int n_layer_phys() const override { return n_phys; }
++    int layer_phys(int il) const;
++
++    int      n_phys     = 0;
++    uint32_t core_start = 0;
++    uint32_t core_end   = 0;
++    uint32_t n_passes   = 0;
++    uint32_t gate_rank  = 0;
++    bool     varying    = false; // trained for a varying number of passes
++
++    // indexed by physical layer - core_start
++    std::vector<loop_layer> loop_layers;
++
++    struct graph : public llama_model_inkling2::graph {
++        graph(const llama_model_inkling2_loop & model, const llm_graph_params & params);
++    };
++
++    std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
++};
++
+ struct llama_model_lfm2 : public llama_model_base {
+     llama_model_lfm2(const struct llama_model_params & params) : llama_model_base(params) {}
+     void load_arch_hparams(llama_model_loader & ml) override;
+     void load_arch_tensors(llama_model_loader & ml) override;
+ 
+     template <bool iswa>
+     struct graph : public llm_graph_context {
+         graph(const llama_model & model, const llm_graph_params & params);
