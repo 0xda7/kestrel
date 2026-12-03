@@ -350,6 +350,17 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(profile.toolCallMode, .nativeTools)
         XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
     }
+
+    func testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor() {
+        XCTAssertEqual(
+            MerlinProfileStore.detectFamily(modelName: "Qwopus3.5-9B-coder-Exp-Q3_K_M.gguf"),
+            "qwen3.5"
+        )
+        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Qwopus3.5-9B-coder-Exp-Q3_K_M.gguf")
+        XCTAssertEqual(profile.family, "qwen3.5")
+        XCTAssertEqual(profile.toolCallMode, .nativeTools)
+        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -369,5 +380,6 @@ extension ChatAndContextModernizationTests {
             .init(name: "testStreamBufferToolCallsAdvanceWatchdogOutOfPrefillState") { try $0.testStreamBufferToolCallsAdvanceWatchdogOutOfPrefillState() },
             .init(name: "testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500") { try $0.testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500() },
             .init(name: "testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
+            .init(name: "testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor") { $0.testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor() },
         ])
 }

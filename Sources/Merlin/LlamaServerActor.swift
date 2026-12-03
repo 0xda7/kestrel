@@ -305,6 +305,7 @@ public struct LlamaServerActor: MerlinActor, MerlinActorWithFeedback {
         case .nativeTools:
             payload["tools"] = MerlinToolSchema.openAIToolsPayload()
             payload["tool_choice"] = "required"
+            payload["parallel_tool_calls"] = false
         case .jsonEnvelope:
             // Rung-2 grammar strength follows the profile (slice 6): the
             // shared shape enforces call SHAPE only; .perToolSchemas adds

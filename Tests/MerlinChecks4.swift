@@ -600,6 +600,42 @@ final class MerlinChecks4: CheckCase {
         XCTAssertEqual(antHeaders?["anthropic-version"], "2023-06-01")
     }
 
+    func testRunSetsLastWorkspacePathCreatesConversationWhenNilAndResolvesRouterModel() async throws {
+        XCTAssertEqual(
+            MerlinChatService.effectiveModelPath(
+                modelPath: "/models/fallback.gguf",
+                routerMode: false,
+                selectedRouterModel: "qwen3.5"
+            ),
+            "/models/fallback.gguf"
+        )
+        XCTAssertEqual(
+            MerlinChatService.effectiveModelPath(
+                modelPath: "/models/fallback.gguf",
+                routerMode: true,
+                selectedRouterModel: "Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf"
+            ),
+            "Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf"
+        )
+        let store = makeStore()
+        store.currentID = nil
+        let root = tempWorkspaceRoot()
+        let actor = ScriptedActor([
+            [MerlinToolCall(name: "fs_write", argumentsJSON: #"{"path":"a.txt","content":"ok"}"#),
+             MerlinToolCall(name: "task_done", argumentsJSON: #"{"summary":"Done.\n- a.txt"}"#)],
+        ])
+        let runtime = try MerlinChatService.buildRuntime(
+            goal: "create a.txt", serverPort: 8151, modelPath: "/m.gguf",
+            maxTurns: 3, workspaceRoot: root, actorOverride: actor,
+            verifierOverride: ScriptedVerifier("YES"))
+        let service = MerlinChatService()
+        let appended = await service.run(runtime: runtime, goal: "create a.txt", store: store)
+        XCTAssertNotNil(appended)
+        XCTAssertEqual(service.lastWorkspacePath, runtime.workspace.rootPath)
+        XCTAssertNotNil(store.currentID)
+        XCTAssertEqual(store.current?.messages.first?.content, "Merlin task: create a.txt")
+    }
+
     // MARK: - Registration
 
     @MainActor static let __checkSet = CheckSet(
@@ -620,6 +656,7 @@ final class MerlinChecks4: CheckCase {
             .init(name: "testCancelTakesOverAWedgedRunWithDidNotReturnOutcome") { try await $0.testCancelTakesOverAWedgedRunWithDidNotReturnOutcome() },
             .init(name: "testFSWriteRefusesCaseFoldedLedgerName") { try await $0.testFSWriteRefusesCaseFoldedLedgerName() },
             .init(name: "testRouteMerlinActorTranslatesOpenAIAndAnthropicToolCalls") { try await $0.testRouteMerlinActorTranslatesOpenAIAndAnthropicToolCalls() },
+            .init(name: "testRunSetsLastWorkspacePathCreatesConversationWhenNilAndResolvesRouterModel") { try await $0.testRunSetsLastWorkspacePathCreatesConversationWhenNilAndResolvesRouterModel() },
         ])
 }
 

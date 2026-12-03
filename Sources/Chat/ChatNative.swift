@@ -133,6 +133,7 @@ struct NativeChatView: View {
     @EnvironmentObject var server: ServerController
     @EnvironmentObject var loc: Localizer
     @EnvironmentObject var chat: ChatStore
+    @EnvironmentObject var merlin: MerlinChatService
     @EnvironmentObject var models: ModelStore
     @EnvironmentObject var control: ControlPanelState
     @AppStorage(SettingsKeys.chatTemp) private var temperature = 0.7
@@ -201,6 +202,8 @@ struct NativeChatView: View {
     @State private var headerTitle = ""
     @AppStorage(SettingsKeys.appAccent) private var accentRaw = AppTheme.defaultKey
     @AppStorage(SettingsKeys.agentToolsEnabled) private var agentToolsEnabled = false
+    @AppStorage(MerlinChatKeys.chatAgentEngine) private var agentEngineRaw = MerlinAgentEngine.appStorageDefault
+    @State private var merlinHint: String?
     // True while the conversation's end is on screen (inverted scroll rests here).
     @State private var atBottom = true
     // Set when the reader scrolls away mid-answer; the bubble renders it until
@@ -431,6 +434,20 @@ struct NativeChatView: View {
         return !(FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue)
     }
 
+    private func pickConversationFolder() {
+        if chat.current == nil {
+            chat.newConversation()
+        }
+        guard let c = chat.current else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let path = panel.url?.path {
+            chat.setConversationWorkingDirectory(c, path)
+        }
+    }
+
     @ViewBuilder private var workingDirectoryChip: some View {
         let own = chat.current?.workingDirectory
         let inherited = chat.current.flatMap { chat.project(id: $0.projectID)?.workingDirectory }
@@ -446,14 +463,7 @@ struct NativeChatView: View {
                     Divider()
                 }
                 Button(loc.t("Elegir carpeta de este chat…", "Pick this chat's folder…")) {
-                    guard let c = chat.current else { return }
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK, let path = panel.url?.path {
-                        chat.setConversationWorkingDirectory(c, path)
-                    }
+                    pickConversationFolder()
                 }
                 if own != nil {
                     Button(inherited == nil
@@ -986,10 +996,159 @@ struct NativeChatView: View {
         .padding(.vertical, 9)
     }
 
+    private var isMerlinEngine: Bool {
+        (MerlinAgentEngine(rawValue: agentEngineRaw) ?? .classic) == .merlin
+    }
+
+    private var merlinActiveRoute: InferenceRoute? {
+        let route = InferenceRoutes.active()
+        return route?.isConfigured == true ? route : nil
+    }
+
+    private var effectiveMerlinModelPath: String {
+        MerlinChatService.effectiveModelPath(
+            modelPath: modelPath,
+            routerMode: routerMode,
+            selectedRouterModel: chatSelectedModel
+        )
+    }
+
+    private var merlinBackendReady: Bool {
+        merlinActiveRoute != nil || (server.state == .running && !effectiveMerlinModelPath.isEmpty)
+    }
+
+    private var merlinComposerBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.appAccent)
+                Text("Merlin")
+                    .font(.caption.weight(.semibold))
+                if merlin.isRunning {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(loc.t("Ejecutando…", "Running…"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(merlinBackendReady
+                         ? loc.t("Listo", "Ready")
+                         : loc.t("Inicia el servidor", "Start server"))
+                        .font(.caption)
+                        .foregroundStyle(merlinBackendReady ? .secondary : Color.orange)
+                }
+                if let ws = merlin.lastWorkspacePath, !ws.isEmpty {
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ws)])
+                    } label: {
+                        Label(loc.t("Espacio de trabajo", "Workspace"), systemImage: "folder")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(ws)
+                }
+                Spacer(minLength: 8)
+                if merlin.isRunning {
+                    Button {
+                        merlin.cancel()
+                    } label: {
+                        Label(loc.t("Detener Merlin", "Stop Merlin"), systemImage: "stop.fill")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.red.opacity(0.16), in: Capsule())
+                            .foregroundStyle(.red)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    let hasDraft = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if hasDraft && merlinBackendReady {
+                        Button {
+                            triggerMerlinTask()
+                        } label: {
+                            Label(loc.t("Ejecutar Merlin", "Run Merlin Task"), systemImage: "play.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.appAccent, in: Capsule())
+                                .foregroundStyle(.white)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .help(loc.t("Ejecuta el texto actual en el agente verificado de Merlin (⌘↩).",
+                                    "Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩)."))
+                    } else {
+                        Button {
+                            triggerMerlinTask()
+                        } label: {
+                            Label(loc.t("Ejecutar Merlin", "Run Merlin Task"), systemImage: "play.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.appAccent.opacity(0.16), in: Capsule())
+                                .foregroundStyle(Color.appAccent)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(loc.t("Ejecuta el texto actual en el agente verificado de Merlin (⌘↩).",
+                                    "Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩)."))
+                    }
+                }
+            }
+            if let merlinHint {
+                Text(merlinHint)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .glassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func triggerMerlinTask() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            inputFocused = true
+            merlinHint = loc.t("Escribe tu tarea abajo y pulsa Ejecutar Merlin (o ⌘↩).",
+                               "Type your task below, then click Run Merlin Task (or press ⌘↩).")
+            return
+        }
+        guard merlinBackendReady else {
+            merlinHint = loc.t("Inicia el servidor primero para ejecutar Merlin.",
+                               "Start the server first to run a Merlin task.")
+            return
+        }
+        guard !merlin.isRunning else { return }
+        merlinHint = nil
+        if chat.current == nil {
+            chat.newConversation()
+        }
+        draft = ""
+        attachments = []
+        images = []
+        if let id = chat.currentID {
+            chat.clearActiveDraft(for: id)
+        }
+        let targetPort = port
+        let targetModel = effectiveMerlinModelPath
+        let targetRoute = merlinActiveRoute
+        Task { @MainActor in
+            await merlin.run(goal: trimmed, serverPort: targetPort,
+                             modelPath: targetModel, route: targetRoute, store: chat)
+        }
+    }
+
     private var composerRow: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let used = chat.contextUsed, contextLimit > 0 {
                 contextMeter(used: used, limit: contextLimit)
+            }
+            if isMerlinEngine {
+                merlinComposerBar
             }
             messageField
             HStack(alignment: .center, spacing: 10) {
@@ -1067,6 +1226,9 @@ struct NativeChatView: View {
             .frame(height: 64)
             .onChange(of: draft) { _, value in
                 chat.activeDraftText = value
+                if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    merlinHint = nil
+                }
                 absorbLargeDraft(value)
                 scheduleDraftSave()
             }
@@ -1630,7 +1792,10 @@ struct NativeChatView: View {
     }
 
     private var toolsPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let activeCwd = chat.effectiveWorkingDirectory(for: chat.current?.id)
+        let hasFolder = activeCwd != nil && !directoryIsMissing(activeCwd)
+        let needsCwdTools = availableTools.contains { $0.usesCwd }
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(loc.t("Herramientas del chat", "Chat tools"),
                       systemImage: "wrench.and.screwdriver")
@@ -1642,19 +1807,44 @@ struct NativeChatView: View {
                 .buttonStyle(.borderless)
             }
             Divider()
+            if !hasFolder && needsCwdTools {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(loc.t("Las herramientas de archivos y shell requieren una carpeta de trabajo.",
+                                "File & shell tools require a working folder."),
+                          systemImage: "folder.badge.questionmark")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Button(loc.t("Elegir carpeta…", "Pick folder…")) {
+                        pickConversationFolder()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+            }
             ForEach(availableTools) { tool in
                 let enabled = chat.current?.enabledToolNames.map { $0.contains(tool.name) } ?? true
+                let missingFolder = tool.usesCwd && !hasFolder
                 Button {
                     chat.toggleTool(tool.name, allTools: availableTools)
                 } label: {
                     HStack {
                         Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(enabled ? Color.appAccent : .secondary)
+                            .foregroundStyle(missingFolder ? AnyShapeStyle(.tertiary)
+                                             : enabled ? AnyShapeStyle(Color.appAccent) : AnyShapeStyle(.secondary))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(tool.displayName)
+                                .foregroundStyle(missingFolder ? .secondary : .primary)
                             Text(tool.name).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if missingFolder {
+                            Text(loc.t("Requiere carpeta", "Needs folder"))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.orange)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
@@ -1662,7 +1852,7 @@ struct NativeChatView: View {
             }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 340)
     }
 
     private func refreshAvailableTools() async {

@@ -181,6 +181,8 @@ final class MerlinChatService: ObservableObject {
 
     /// True while a run is in flight; the context menu hides its run entry.
     @Published private(set) var isRunning = false
+    /// Path to the active or most recent Merlin run's sandboxed workspace.
+    @Published private(set) var lastWorkspacePath: String?
 
     private var cancellable: MerlinCancellableActor?
     private var loopTask: Task<Void, Never>?
@@ -200,6 +202,17 @@ final class MerlinChatService: ObservableObject {
     static func configuredEngine(defaults: UserDefaults = .standard) -> MerlinAgentEngine {
         MerlinAgentEngine(rawValue: defaults.string(forKey: MerlinChatKeys.chatAgentEngine)
                           ?? MerlinAgentEngine.appStorageDefault) ?? .classic
+    }
+
+    /// Resolves the active local model path when router mode overrides `modelPath`.
+    nonisolated static func effectiveModelPath(modelPath: String,
+                                             routerMode: Bool,
+                                             selectedRouterModel: String) -> String {
+        let trimmedSelected = selectedRouterModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if routerMode, !trimmedSelected.isEmpty {
+            return trimmedSelected
+        }
+        return modelPath
     }
 
     // MARK: Runtime construction (scripted-actor injectable for checks)
@@ -338,6 +351,7 @@ final class MerlinChatService: ObservableObject {
         guard !isRunning else { return nil }
 
         isRunning = true
+        lastWorkspacePath = runtime.workspace.rootPath
         cancellable = runtime.actor
         defer {
             isRunning = false
@@ -607,6 +621,9 @@ extension ChatStore {
     }
 
     private func appendToCurrent(_ message: ChatMessage) {
+        if currentIndex == nil {
+            newConversation()
+        }
         guard let i = currentIndex else { return }
         conversations[i].messages.append(message)
         conversations[i].updated = Date()
@@ -630,10 +647,12 @@ struct MerlinChatContextModifier: ViewModifier {
     @EnvironmentObject private var chat: ChatStore
     @EnvironmentObject private var server: ServerController
     @EnvironmentObject private var loc: Localizer
+    @EnvironmentObject private var service: MerlinChatService
     @AppStorage(MerlinChatKeys.chatAgentEngine) private var engineRaw = MerlinAgentEngine.appStorageDefault
     @AppStorage(SettingsKeys.modelPath) private var modelPath = ""
+    @AppStorage(SettingsKeys.routerMode) private var routerMode = false
+    @AppStorage(SettingsKeys.chatSelectedModel) private var chatSelectedModel = ""
     @AppStorage(SettingsKeys.port) private var port = 8080
-    @StateObject private var service = MerlinChatService()
 
     private var engine: MerlinAgentEngine {
         MerlinAgentEngine(rawValue: engineRaw) ?? .classic
@@ -644,8 +663,16 @@ struct MerlinChatContextModifier: ViewModifier {
         return r?.isConfigured == true ? r : nil
     }
 
+    private var effectiveModel: String {
+        MerlinChatService.effectiveModelPath(
+            modelPath: modelPath,
+            routerMode: routerMode,
+            selectedRouterModel: chatSelectedModel
+        )
+    }
+
     private var backendReady: Bool {
-        activeRoute != nil || (server.state == .running && !modelPath.isEmpty)
+        activeRoute != nil || (server.state == .running && !effectiveModel.isEmpty)
     }
 
     private var canRunMerlin: Bool {
@@ -662,13 +689,6 @@ struct MerlinChatContextModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .topTrailing) {
-                if engine == .merlin {
-                    merlinControlPill
-                        .padding(.top, 12)
-                        .padding(.trailing, 16)
-                }
-            }
             .contextMenu {
                 if engine == .merlin {
                     if service.isRunning {
@@ -693,53 +713,19 @@ struct MerlinChatContextModifier: ViewModifier {
             }
     }
 
-    private var merlinControlPill: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wand.and.stars")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.appAccent)
-            Text("Merlin")
-                .font(.system(size: 11, weight: .semibold))
-            if service.isRunning {
-                ProgressView()
-                    .controlSize(.small)
-                Button {
-                    service.cancel()
-                } label: {
-                    Label(loc.t("Detener", "Stop"), systemImage: "stop.fill")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.borderless)
-            } else {
-                Button {
-                    runAsMerlinTask()
-                } label: {
-                    Text(loc.t("Ejecutar Merlin", "Run Merlin Task"))
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .buttonStyle(.borderless)
-                .disabled(!backendReady || draftGoal == nil)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .glassSurface(in: Capsule())
-        .help(loc.t(
-            "Intro envía un mensaje de chat normal. Este botón ejecuta el texto actual en el agente verificado de Merlin con su propio espacio de trabajo.",
-            "Return sends a normal chat message. This button runs the current prompt in Merlin's verified, sandboxed workspace agent loop."
-        ))
-    }
-
     private func runAsMerlinTask() {
         guard canRunMerlin, let goal = draftGoal else { return }
+        if chat.current == nil {
+            chat.newConversation()
+        }
         if let id = chat.currentID {
             chat.clearActiveDraft(for: id)
         }
         let port = port
-        let modelPath = modelPath
+        let resolvedModel = effectiveModel
         let route = activeRoute
         Task { @MainActor in
-            await service.run(goal: goal, serverPort: port, modelPath: modelPath,
+            await service.run(goal: goal, serverPort: port, modelPath: resolvedModel,
                               route: route, store: chat)
         }
     }

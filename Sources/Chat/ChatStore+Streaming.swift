@@ -156,7 +156,7 @@ extension ChatStore {
                                                        system: systemWithCwd,
                                                        charsPerToken: calibratedCharsPerToken)
             let margin = Self.responseMarginTokens()
-            if window > 0, estimate + maxTokens + margin > window {
+            if window > 0, estimate + margin >= window {
                 conversations[i].messages.append(ChatMessage(
                     role: "assistant", content: Self.contextOverflowNotice(
                         estimated: estimate, window: window)))

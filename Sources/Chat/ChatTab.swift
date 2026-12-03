@@ -48,6 +48,7 @@ struct ChatMainView: View {
     @EnvironmentObject var control: ControlPanelState
     @Environment(\.openWindow) private var openWindow
     @StateObject private var chat = ChatStore()
+    @StateObject private var merlin = MerlinChatService()
     @AppStorage(SettingsKeys.modelPath) private var modelPath = ""
     @AppStorage(SettingsKeys.routerMode) private var routerMode = false
     @AppStorage(SettingsKeys.chatSelectedModel) private var chatSelectedModel = ""
@@ -105,6 +106,7 @@ struct ChatMainView: View {
                 .frame(width: 0, height: 0)
         }
         .environmentObject(chat)
+        .environmentObject(merlin)
         .environment(\.chatFontScale, ChatFont.clamp(chatFontScale))
         .background {
             // ⌘= as well as ⌘+, since the unshifted key is what most keyboards send;

@@ -121,8 +121,8 @@ public struct MerlinModelProfile: Equatable, Sendable {
         "qwen3.5": MerlinModelProfile(
             family: "qwen3.5",
             toolCallMode: .nativeTools,
-            minCompletionTokens: defaultMinCompletionTokens,
-            templateNotes: "Rung 1 byte-perfect on 9B-distilled; envelope also clean (dual-capable fallback)."
+            minCompletionTokens: sparkReasoningFloor,
+            templateNotes: "Rung 1 byte-perfect on 9B-distilled; envelope also clean (dual-capable fallback) with sparkReasoningFloor think headroom."
         ),
         "glm-4": MerlinModelProfile(
             family: "glm-4",
@@ -250,6 +250,7 @@ public final class MerlinProfileStore: @unchecked Sendable {
             ("llama-3.2", "llama-3"),
             ("llama-3.1", "llama-3"),
             ("qwen3.5", "qwen3.5"),
+            ("qwopus", "qwen3.5"),
             ("gemma-4", "gemma-4"),
             ("gemma4", "gemma-4"),
             ("gemma-3", "gemma-3"),
