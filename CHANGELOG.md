@@ -3,6 +3,20 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.8] - 2026-12-03
+
+English-only UI, diagnostics, and agent runtime strings.
+
+### Changed
+
+- **English-only UI, diagnostics, and agent advisories (`ChatStore+Persistence`, `Server`, `Models`, `Updates`, `Audio`, `Benchmark`, `ImageGen`, `VideoGen`)**:
+  replaced all remaining bilingual `"ES / EN"` strings (including the agent turn-budget pause notice) and Spanish defaults (`audioTargetLanguage`, OCR `recognitionLanguages`, relative dates) with English-only messages, while keeping legacy pause-card filtering and `SettingsKeys.clearStaleLanguage` upgrade hygiene.
+
+### Removed
+
+- **`Localizer` and dual-language scaffolding**:
+  removed `Sources/App/Localization.swift`, `loc.t`, `loc.half`, `loc.isSpanish`, `detailES` fields, and Spanish/English tuple wrappers across `Sources/`, `Tests/`, and `scripts/`.
+
 ## [0.93.7] - 2026-12-03
 
 LFM3 (`lfm3`) engine support and native tool-calling profile.
