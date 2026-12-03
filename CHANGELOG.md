@@ -3,6 +3,34 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.5] - 2026-12-02
+
+Merlin activation/usability fixes, clear folder-gating UX in Chat Tools, and Qwopus3.5/local tool-call hardening.
+
+### Fixed
+
+- **Merlin composer controls & activation (`ChatTab`, `MerlinChatService`, `ChatNative`)**:
+  hoisted a single shared `MerlinChatService` into the main chat environment so
+  the composer bar, context menu, and workspace controls share live run state;
+  replaced the titlebar-overlapping top-right pill with a dedicated composer bar
+  where clicking **Run Merlin Task** (or pressing `⌘↩`) runs immediately, gives an
+  explicit hint + focus when the composer or server isn't ready, auto-creates a
+  conversation when none is active, resolves router-mode model selections, and
+  exposes a **Workspace** Finder reveal shortcut (`lastWorkspacePath`).
+- **Chat Tools folder-requirement UX (`ChatNative`)**:
+  added a clear warning banner with a one-click **Pick folder…** button inside the
+  Chat Tools popover and labeled `usesCwd` tools as **Needs folder** whenever no
+  working directory is attached, preventing file/shell tools from appearing active
+  while being stripped at send time.
+- **Qwopus3.5 & Merlin engine parity (`ProfileStore`, `LlamaServerActor`)**:
+  mapped `qwopus` to `qwen3.5` with `sparkReasoningFloor` (`768`) headroom, and
+  set `parallel_tool_calls: false` on local `LlamaServerActor` `.nativeTools`
+  requests.
+- **Context overflow pre-check (`ChatStore+Streaming`)**:
+  check `estimate + margin >= window` instead of `estimate + maxTokens + margin > window`
+  so `clampedResponseTokens` shrinks `max_tokens` to fit instead of falsely
+  rejecting short prompts (`842 checks, 0 failures`).
+
 ## [0.93.4] - 2026-12-02
 
 Tool-calling stability and Nemotron coding-agent fixes for sustained multi-turn tool execution.
