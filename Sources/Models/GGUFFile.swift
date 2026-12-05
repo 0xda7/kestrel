@@ -158,9 +158,14 @@ enum GGUFFile {
         return GGUFMetadataCache.metadata(at: path)?.string(for: "general.architecture") == "dflash"
     }
 
+    /// Standalone sidecar tables (e.g. Strata per-layer embedding shards) are not runnable models.
+    static func isSidecar(_ path: String) -> Bool {
+        GGUFMetadataCache.metadata(at: path)?.string(for: "general.architecture") == "strata-ple"
+    }
+
     private static func isModelFile(_ path: String) -> Bool {
         URL(fileURLWithPath: path).pathExtension.lowercased() == "gguf"
-            && !isProjector(path) && !isDraft(path)
+            && !isProjector(path) && !isDraft(path) && !isSidecar(path)
     }
 
     private static func shardInfo(_ path: String) -> Shard? {

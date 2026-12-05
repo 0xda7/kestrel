@@ -585,7 +585,11 @@ struct ServerSettings {
             "--port", String(port),
         ]
         if !effectiveDynamicMoe && ncmoe > 0 { args += ["--n-cpu-moe", String(ncmoe)] }
-        if let ub = effectiveUbatch { args += ["--ubatch-size", String(ub), "--batch-size", String(ub)] }
+        if let ub = effectiveUbatch {
+            args += ["--ubatch-size", String(ub), "--batch-size", String(ub)]
+        } else if let cap = Self.loopedUbatchCap(forModel: modelPath, gpuVRAMMB: dynamicMoeGPU?.vramMB) {
+            args += ["--ubatch-size", String(cap), "--batch-size", "512"]
+        }
         let mode = effectiveDynamicMoe ? "mlock" : Self.loadMode(noMmap: noMmap, mlock: mlock)
         if let mode { args += ["--load-mode", mode] }
         if effectiveDynamicMoe {

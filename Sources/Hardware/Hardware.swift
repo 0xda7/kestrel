@@ -126,6 +126,10 @@ struct ModelSpec {
     var activeParamsB: Double = 0
     /// Exact f16 KV bytes per token from the GGUF geometry; 0 = fall back to the heuristic.
     var kvBytesPerToken: Double = 0
+    /// Lazy mmap-only embedding table (`per_layer_token_embd.*`) excluded from GPU/expert sizing.
+    var lazyCPUBytesGB: Double = 0
+    /// Exact total MoE expert tensor bytes (`_exps.`) across all layers; 0 = use heuristic split.
+    var expertPoolGB: Double = 0
 
     /// Reads the real KV geometry: multi-head models (llama-2, OLMo) cache eight times
     /// what the by-size heuristic assumes, enough to overflow VRAM and hang the driver.
@@ -153,12 +157,19 @@ struct ModelSpec {
     /// -enable-testing does not emit for cross-module testable imports.
     static func estimated(fileBytes: Int64, isMoE: Bool, name: String, path: String) -> ModelSpec {
         let gb = Double(fileBytes) / 1_073_741_824
+        let md = path.isEmpty ? nil : GGUFMetadataCache.metadata(at: path)
+        let flags = path.isEmpty ? nil : GGUFMetadataCache.tensorFlags(at: path)
+        let layers = md?.uint32(forSuffix: "block_count").map(Int.init) ?? (isMoE ? 48 : 40)
+        let lazyGB = Double(flags?.lazyEmbeddingBytes ?? 0) / 1_073_741_824
+        let expertGB = Double(flags?.totalExpertBytes ?? 0) / 1_073_741_824
+        let residentGB = max(0.1, gb - lazyGB)
         // Q4 is roughly 0.57 GB per billion parameters
-        let params = gb / 0.57
+        let params = residentGB / 0.57
         let active = isMoE ? (ModelName.activeParamsB(name) ?? params * 0.11) : 0
-        return ModelSpec(fileGB: gb, paramsB: params, layers: isMoE ? 48 : 40,
+        return ModelSpec(fileGB: gb, paramsB: params, layers: layers,
                          isMoE: isMoE, activeParamsB: active,
-                         kvBytesPerToken: path.isEmpty ? 0 : kvBytesPerToken(atPath: path))
+                         kvBytesPerToken: path.isEmpty ? 0 : kvBytesPerToken(atPath: path),
+                         lazyCPUBytesGB: lazyGB, expertPoolGB: expertGB)
     }
 }
 
@@ -328,22 +339,23 @@ enum Estimator {
         let scratchGB = (splitting && tensorSplit)
             ? tensorSplitScratchGB(spec: spec, devices: splitGPUs) : 0
         let computeGB = 0.9 + spec.paramsB * 0.012 + scratchGB
+        let residentGB = max(0.1, spec.fileGB - spec.lazyCPUBytesGB)
 
         if !spec.isMoE {
-            let need = spec.fileGB * 1.03 + kvGB + computeGB
+            let need = residentGB * 1.03 + kvGB + computeGB
             if need <= vramBudget {
                 // Decode is bandwidth-bound: t/s ≈ VRAM bandwidth / bytes read per
                 // token, and a full-GPU dense model reads its whole file each token.
-                let tg = clampSpeed(effectiveBW / max(0.5, spec.fileGB), effective: effectiveBW)
+                let tg = clampSpeed(effectiveBW / max(0.5, residentGB), effective: effectiveBW)
                 return MemoryEstimate(vramGB: need, ramGB: 0.7, suggestedNcmoe: 0,
                                       level: .ideal, expectedSpeed: speedRange(tg))
             }
             // Partly on the CPU: every token still reads the whole model, so the
             // share left in RAM is read at RAM speed and sets the pace.
-            if spec.fileGB * 0.5 <= vramBudget && spec.fileGB < hw.ramGB * 0.6 {
+            if residentGB * 0.5 <= vramBudget && spec.fileGB < hw.ramGB * 0.6 {
                 let onGPU = max(0, vramBudget - kvGB - computeGB)
-                let fracRAM = max(0, min(1, (spec.fileGB - onGPU) / max(0.5, spec.fileGB)))
-                let perToken = spec.fileGB * ((1 - fracRAM) / effectiveBW + fracRAM / bwRAM)
+                let fracRAM = max(0, min(1, (residentGB - onGPU) / max(0.5, residentGB)))
+                let perToken = residentGB * ((1 - fracRAM) / effectiveBW + fracRAM / bwRAM)
                 let tg = clampSpeed(1 / max(0.0001, perToken), effective: effectiveBW)
                 return MemoryEstimate(vramGB: vramBudget, ramGB: spec.fileGB - vramBudget + 2,
                                       suggestedNcmoe: 0, level: .slow, expectedSpeed: speedRange(tg))
@@ -351,9 +363,12 @@ enum Estimator {
             return MemoryEstimate(vramGB: need, ramGB: 0, suggestedNcmoe: 0, level: .no, expectedSpeed: "—")
         }
 
-        // MoE: attention and shared layers in VRAM, experts split between VRAM and RAM
-        let overheadGB = 1.4 + kvGB + computeGB     // attention + KV + compute
-        let expertsGB = max(0, spec.fileGB - 1.3)
+        // MoE: attention and shared layers in VRAM, experts split between VRAM and RAM.
+        // Lazy PLE tables live in host mmap outside VRAM, and GGUF-scanned expertPoolGB
+        // avoids over-charging those bytes as GPU trunk or CPU experts.
+        let expertsGB = spec.expertPoolGB > 0 ? min(residentGB, spec.expertPoolGB) : max(0, residentGB - 1.3)
+        let trunkOverheadGB = spec.expertPoolGB > 0 ? max(1.4, residentGB - expertsGB) : 1.4
+        let overheadGB = trunkOverheadGB + kvGB + computeGB     // attention/trunk + KV + compute
         let vramForExperts = vramBudget - overheadGB
         let gpuExpertsGB = min(expertsGB, max(0, vramForExperts))
         let cpuExpertsGB = expertsGB - gpuExpertsGB
@@ -375,15 +390,15 @@ enum Estimator {
 
         // Only the active experts are read per token; a fraction sits in RAM
         // (slow) and the rest in VRAM, so more offload means fewer t/s. The quant
-        // shows up as bytes-per-param = fileGB / total params.
+        // shows up as bytes-per-param = residentGB / total params.
         let active = spec.activeParamsB > 0 ? spec.activeParamsB : spec.paramsB * 0.11
-        let bytesPerParam = spec.fileGB / max(1, spec.paramsB)
+        let bytesPerParam = residentGB / max(1, spec.paramsB)
         let activeGB = active * bytesPerParam
         let perToken = activeGB * ((1 - fracRAM) / bwVRAM + fracRAM / bwRAM)
         let tg = clampSpeed(moeEff * (denseEff / 0.72) / max(0.0001, perToken), effective: effectiveBW)
 
         if ncmoe == 0 {
-            return MemoryEstimate(vramGB: spec.fileGB + overheadGB, ramGB: 0.7, suggestedNcmoe: 0,
+            return MemoryEstimate(vramGB: residentGB + overheadGB, ramGB: 0.7, suggestedNcmoe: 0,
                                   level: .ideal, expectedSpeed: speedRange(tg))
         }
         let level: FitLevel = fracRAM > 0.85 ? .slow : .good

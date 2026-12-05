@@ -67,6 +67,10 @@ struct GGUFTensorFlags: Sendable {
     /// `--n-cpu-moe` moves only the expert half, which is what unbalances a layer split.
     let expertBytesPerLayer: UInt64
     let otherBytesPerLayer: UInt64
+    /// Lazy mmap-only per-layer embedding tables (`per_layer_token_embd.*`) kept out of VRAM.
+    let lazyEmbeddingBytes: UInt64
+    /// Total bytes across all `_exps.` MoE tensors in the model.
+    let totalExpertBytes: UInt64
 }
 
 
@@ -76,16 +80,29 @@ private func ggufBytesPerElement(_ typeID: UInt32) -> Double {
     switch typeID {
     case 0: return 4                       // F32
     case 1, 30: return 2                   // F16, BF16
-    case 2, 3: return 18.0/32              // Q4_0, Q4_1
-    case 6, 7: return 22.0/32              // Q5_0, Q5_1
+    case 2: return 18.0/32                 // Q4_0
+    case 3: return 20.0/32                 // Q4_1
+    case 6: return 22.0/32                 // Q5_0
+    case 7: return 24.0/32                 // Q5_1
     case 8: return 34.0/32                 // Q8_0
+    case 9: return 36.0/32                 // Q8_1
     case 10: return 84.0/256               // Q2_K
     case 11: return 110.0/256              // Q3_K
     case 12: return 144.0/256              // Q4_K
     case 13: return 176.0/256              // Q5_K
     case 14: return 210.0/256              // Q6_K
+    case 15: return 292.0/256              // Q8_K
+    case 16: return 66.0/256               // IQ2_XXS
+    case 17: return 74.0/256               // IQ2_XS
+    case 18: return 98.0/256               // IQ3_XXS
+    case 19: return 50.0/256               // IQ1_S
     case 20: return 18.0/32                // IQ4_NL
+    case 21: return 110.0/256              // IQ3_S
+    case 22: return 82.0/256               // IQ2_S
     case 23: return 136.0/256              // IQ4_XS
+    case 29: return 56.0/256               // IQ1_M
+    case 34: return 54.0/256               // TQ1_0
+    case 35: return 66.0/256               // TQ2_0
     case 39: return 17.0/32                // MXFP4
     case 142: return 34.0/128              // PQ2_0
     case 143: return 28.0/128              // PTQ1_0
@@ -143,7 +160,8 @@ enum GGUFMetadataCache {
         guard let key = fileKey(for: path) else {
             return GGUFTensorFlags(hasNextNTensor: false, hasTurboQuantTensor: false, hasBF16Tensor: false,
                                    hasExpertScaleTensor: false,
-                                   expertBytesPerLayer: 0, otherBytesPerLayer: 0)
+                                   expertBytesPerLayer: 0, otherBytesPerLayer: 0,
+                                   lazyEmbeddingBytes: 0, totalExpertBytes: 0)
         }
 
         if let flags = cache.withLock({ $0.tensor[key] }) {
@@ -310,7 +328,8 @@ enum GGUFMetadataCache {
     private static func parseTensorFlags(at path: String) -> GGUFTensorFlags {
         let empty = GGUFTensorFlags(hasNextNTensor: false, hasTurboQuantTensor: false, hasBF16Tensor: false,
                                     hasExpertScaleTensor: false,
-                                    expertBytesPerLayer: 0, otherBytesPerLayer: 0)
+                                    expertBytesPerLayer: 0, otherBytesPerLayer: 0,
+                                    lazyEmbeddingBytes: 0, totalExpertBytes: 0)
 
         let siblings = splitSiblings(of: path)
         if siblings.count > 1 {
@@ -323,7 +342,9 @@ enum GGUFMetadataCache {
                     hasBF16Tensor: merged.hasBF16Tensor || flags.hasBF16Tensor,
                     hasExpertScaleTensor: merged.hasExpertScaleTensor || flags.hasExpertScaleTensor,
                     expertBytesPerLayer: merged.expertBytesPerLayer &+ flags.expertBytesPerLayer,
-                    otherBytesPerLayer: merged.otherBytesPerLayer &+ flags.otherBytesPerLayer)
+                    otherBytesPerLayer: merged.otherBytesPerLayer &+ flags.otherBytesPerLayer,
+                    lazyEmbeddingBytes: merged.lazyEmbeddingBytes &+ flags.lazyEmbeddingBytes,
+                    totalExpertBytes: merged.totalExpertBytes &+ flags.totalExpertBytes)
             }
             return merged
         }
@@ -366,7 +387,8 @@ enum GGUFMetadataCache {
     private static func parseTensorFlagsOne(at path: String) -> GGUFTensorFlags {
         let empty = GGUFTensorFlags(hasNextNTensor: false, hasTurboQuantTensor: false, hasBF16Tensor: false,
                                     hasExpertScaleTensor: false,
-                                    expertBytesPerLayer: 0, otherBytesPerLayer: 0)
+                                    expertBytesPerLayer: 0, otherBytesPerLayer: 0,
+                                    lazyEmbeddingBytes: 0, totalExpertBytes: 0)
         guard let data = readPrefix(at: path, limit: 32 * 1024 * 1024) else { return empty }
         var cursor = GGUFDataCursor(data: data)
         guard cursor.readBytes(count: 4) == Data([0x47, 0x47, 0x55, 0x46]),
@@ -386,6 +408,8 @@ enum GGUFMetadataCache {
         var hasExpertScale = false
         var expertBytes: UInt64 = 0
         var otherBytes: UInt64 = 0
+        var lazyEmbeddingBytes: UInt64 = 0
+        var totalExpertBytes: UInt64 = 0
         for _ in 0..<tensorCount {
             guard let name = cursor.readString(maxLength: 1 << 20),
                   let dimensions = cursor.readUInt32(), dimensions <= 8 else { return empty }
@@ -396,8 +420,13 @@ enum GGUFMetadataCache {
             }
             guard let tensorType = cursor.readUInt32(),
                   cursor.readUInt64() != nil else { return empty }
+            let bytes = UInt64(Double(elements) * ggufBytesPerElement(tensorType))
+            if name.hasPrefix("per_layer_token_embd.") {
+                lazyEmbeddingBytes &+= bytes
+            } else if name.contains("_exps.") {
+                totalExpertBytes &+= bytes
+            }
             if name.hasPrefix("blk.0.") {
-                let bytes = UInt64(Double(elements) * ggufBytesPerElement(tensorType))
                 if name.contains("_exps.") { expertBytes &+= bytes } else { otherBytes &+= bytes }
             }
             hasNextN = hasNextN || name.contains(".nextn.")
@@ -408,7 +437,8 @@ enum GGUFMetadataCache {
 
         return GGUFTensorFlags(hasNextNTensor: hasNextN, hasTurboQuantTensor: hasTurboQuant,
                                hasBF16Tensor: hasBF16, hasExpertScaleTensor: hasExpertScale,
-                               expertBytesPerLayer: expertBytes, otherBytesPerLayer: otherBytes)
+                               expertBytesPerLayer: expertBytes, otherBytesPerLayer: otherBytes,
+                               lazyEmbeddingBytes: lazyEmbeddingBytes, totalExpertBytes: totalExpertBytes)
     }
 }
 

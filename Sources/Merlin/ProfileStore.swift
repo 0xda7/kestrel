@@ -130,6 +130,12 @@ public struct MerlinModelProfile: Equatable, Sendable {
             minCompletionTokens: sparkReasoningFloor,
             templateNotes: "Rung 1 byte-perfect on 9B-distilled; envelope also clean (dual-capable fallback) with sparkReasoningFloor think headroom."
         ),
+        "qwen4": MerlinModelProfile(
+            family: "qwen4",
+            toolCallMode: .nativeTools,
+            minCompletionTokens: sparkReasoningFloor,
+            templateNotes: "Rung 1 verified live on Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3: compact <think> reasoning and Qwen3-Coder XML native tool calls with <|im_start|>tool role."
+        ),
         "glm-4": MerlinModelProfile(
             family: "glm-4",
             toolCallMode: .jsonEnvelope,
@@ -255,6 +261,8 @@ public final class MerlinProfileStore: @unchecked Sendable {
             ("llama-3.3", "llama-3"),
             ("llama-3.2", "llama-3"),
             ("llama-3.1", "llama-3"),
+            ("qwen-4", "qwen4"),
+            ("qwen4", "qwen4"),
             ("qwen3.5", "qwen3.5"),
             ("qwopus", "qwen3.5"),
             ("gemma-4", "gemma-4"),

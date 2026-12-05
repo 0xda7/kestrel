@@ -400,6 +400,89 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(profile.toolCallMode, .nativeTools)
         XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
     }
+
+    func testQwen4MerlinProfileDetectedAsNativeToolsWithReasoningFloor() {
+        XCTAssertEqual(
+            MerlinProfileStore.detectFamily(modelName: "Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3.gguf"),
+            "qwen4"
+        )
+        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3.gguf")
+        XCTAssertEqual(profile.family, "qwen4")
+        XCTAssertEqual(profile.toolCallMode, .nativeTools)
+        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
+    }
+
+    private func writeMinimalArchGGUF(at url: URL, architecture: String) throws {
+        var data = Data("GGUF".utf8)
+        func u32(_ value: UInt32) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        func u64(_ value: UInt64) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        func string(_ value: String) {
+            u64(UInt64(value.utf8.count)); data.append(contentsOf: value.utf8)
+        }
+        u32(3); u64(0); u64(1)
+        string("general.architecture"); u32(8); string(architecture)
+        try data.write(to: url)
+    }
+
+    func testEstimatorExcludesLazyPLEAndUsesExpertPoolOn8GBGPU() {
+        let hw = HardwareInfo(
+            cpuBrand: "Intel Core i9-9980HK",
+            physicalCores: 8,
+            logicalCores: 16,
+            ramGB: 32,
+            arch: "x86_64",
+            model: "MacBookPro16,1",
+            osVersion: "15.0",
+            gpus: [GPUDevice(index: 1, name: "AMD Radeon Pro 5500M", vramMB: 8192)]
+        )
+        let qwen4Spec = ModelSpec(
+            fileGB: 24.89,
+            paramsB: 14.16 / 0.57,
+            layers: 40,
+            isMoE: true,
+            activeParamsB: 3.0,
+            kvBytesPerToken: 20480,
+            lazyCPUBytesGB: 10.73,
+            expertPoolGB: 12.19
+        )
+        let est = Estimator.estimate(spec: qwen4Spec, hw: hw, ctx: 16384, kvScale: 0.415)
+        XCTAssertGreaterThan(est.suggestedNcmoe, 24)
+        XCTAssertLessThan(est.suggestedNcmoe, 34)
+        XCTAssertEqual(est.suggestedNcmoe, 28)
+    }
+
+    func testStrataPLESidecarFilteredFromModels() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-sidecar-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let sidecar = tmpDir.appendingPathComponent("Qwen4-35B-A3B-PLE-Q4.gguf")
+        let regular = tmpDir.appendingPathComponent("Qwen4-35B-A3B.gguf")
+        try writeMinimalArchGGUF(at: sidecar, architecture: "strata-ple")
+        try writeMinimalArchGGUF(at: regular, architecture: "qwen4exp")
+
+        XCTAssertTrue(GGUFFile.isSidecar(sidecar.path))
+        XCTAssertFalse(GGUFFile.isSidecar(regular.path))
+    }
+
+    func testLoopedArchitectureCapsMicroBatchOn8GBVRAM() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-looped-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let looped = tmpDir.appendingPathComponent("Inkling-2-Mini.gguf")
+        try writeMinimalArchGGUF(at: looped, architecture: "inkling2-loop")
+
+        XCTAssertTrue(ServerSettings.modelIsLooped(at: looped.path))
+        XCTAssertEqual(ServerSettings.loopedUbatchCap(forModel: looped.path, gpuVRAMMB: 8192), 256)
+        XCTAssertNil(ServerSettings.loopedUbatchCap(forModel: looped.path, gpuVRAMMB: 16384))
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -423,5 +506,9 @@ extension ChatAndContextModernizationTests {
             .init(name: "testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges") { try $0.testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges() },
             .init(name: "testInklingTemplateSpeaksNativeToolCalls") { $0.testInklingTemplateSpeaksNativeToolCalls() },
             .init(name: "testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
+            .init(name: "testQwen4MerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testQwen4MerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
+            .init(name: "testEstimatorExcludesLazyPLEAndUsesExpertPoolOn8GBGPU") { $0.testEstimatorExcludesLazyPLEAndUsesExpertPoolOn8GBGPU() },
+            .init(name: "testStrataPLESidecarFilteredFromModels") { try $0.testStrataPLESidecarFilteredFromModels() },
+            .init(name: "testLoopedArchitectureCapsMicroBatchOn8GBVRAM") { try $0.testLoopedArchitectureCapsMicroBatchOn8GBVRAM() },
         ])
 }

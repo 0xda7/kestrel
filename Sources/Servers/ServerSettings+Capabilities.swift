@@ -188,8 +188,10 @@ extension ServerSettings {
         }
         let selected = ServerController.availableGPUs().filter { selectedGPUIndices.contains($0.index) }
         guard let gpu = selected.max(by: { $0.vramMB < $1.vramMB }), !gpu.isIntegrated else { return nil }
+        let lazyBytes = GGUFMetadataCache.tensorFlags(at: modelPath).lazyEmbeddingBytes
+        let residentBytes = size > lazyBytes ? size - lazyBytes : size
         return Self.resolveDynamicMoeSlots(
-            modelBytes: size, model: info, gpuVRAMMB: gpu.vramMB,
+            modelBytes: residentBytes, model: info, gpuVRAMMB: gpu.vramMB,
             reserveMB: vramReserveMB, prefetch: prefetch ?? effectiveDynamicMoePrefetch,
             ubatch: effectiveUbatch ?? Self.engineDefaultUbatch)
     }
@@ -562,6 +564,17 @@ extension ServerSettings {
     nonisolated static func tensorSplitLimit(forModel path: String) -> Int? {
         guard !path.isEmpty else { return nil }
         return GGUFMetadataCache.tensorFlags(at: path).hasExpertScaleTensor ? 1 : nil
+    }
+
+    /// True when the model uses looped layers (`inkling2-loop`), whose Metal compute
+    /// buffer scales with micro-batch size and can hit GPU timeout on <=8 GB cards.
+    nonisolated static func modelIsLooped(at path: String) -> Bool {
+        ggufString("general.architecture", at: path) == "inkling2-loop"
+    }
+
+    nonisolated static func loopedUbatchCap(forModel path: String, gpuVRAMMB: Int?) -> Int? {
+        guard modelIsLooped(at: path), let gpuVRAMMB, gpuVRAMMB > 0, gpuVRAMMB <= 8192 else { return nil }
+        return 256
     }
 
     /// True when the model is a Mixture-of-Experts (GGUF `<arch>.expert_count` > 0).
