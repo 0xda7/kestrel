@@ -3,6 +3,26 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.10] - 2026-12-04
+
+Qwen4 (`qwen4exp`) engine + Merlin support, PLE-aware MoE VRAM planning, and 8 GB GPU stability guards.
+
+### Added
+
+- **Qwen4 (`qwen4exp`) engine support (`patches/llama/0104-qwen4.patch`)**:
+  added `qwen4` pre-tokenizer (`ignore_merges = true`), fused GGUF tensor loading (`attn_qkv_gate`, `ssm_beta_alpha`, `hc_attn_down_inject`, `hc_ffn_down_inject`), BF16-safe `ple_conv1d` (`ggml_im2col` + `ggml_mul_mat`), 40-layer `LLM_TYPE_35B_A3B` sizing and dense FFN fallback, plus Qwen4 compact `<think></think>`, `<|im_start|>tool\n` delimiter, and `reasoning_effort == "off"` parser handling (`14 of 14` patches apply cleanly).
+- **Qwen4 Merlin profile and sidecar filtering (`ProfileStore`, `GGUFFile`)**:
+  registered the `qwen4` / `qwen-4` family with `.nativeTools` and `sparkReasoningFloor` (`768`), and added `GGUFFile.isSidecar` to exclude standalone `strata-ple` embedding tables from runnable model pickers.
+
+### Fixed
+
+- **QSA indexer KV cache with TurboQuant (`llama-memory-hybrid-idx.cpp`)**:
+  pinned K-only QSA indexer caches to `Q8_0` when TurboQuant KV is active and passed the same type for K/V so `-ctk q8_0 -ctv turbo4` no longer trips MLA TurboQuant key-type errors.
+- **PLE-aware MoE VRAM estimator and exact GGUF quant sizes (`GGUFMetadata`, `Hardware`, `ServerSettings+Capabilities`)**:
+  completed exact `ggml` quant element sizes (`IQ*`, `TQ*`, `Q4_1`, `Q5_1`, `Q8_1`, `Q8_K`), tracked `lazyEmbeddingBytes` (`per_layer_token_embd.*`) and `totalExpertBytes`, read real `block_count`, and excluded lazy mmap tables from GPU/expert sizing (lifting Qwen4-35B-A3B on 8 GB GPUs from full-CPU `ncmoe=49` to `ncmoe=28`).
+- **Looped-model 8 GB GPU watchdog guard (`ServerSettings`, `ServerSettings+Capabilities`)**:
+  added `modelIsLooped` (`inkling2-loop`) and capped default batching (`--ubatch-size 256 --batch-size 512`) on ≤8 GB GPUs when `ubatch == 0` to prevent `kIOAccelCommandBufferCallbackErrorTimeout`.
+
 ## [0.93.8] - 2026-12-03
 
 English-only UI, diagnostics, and agent runtime strings.
