@@ -3,6 +3,56 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.93.14] - 2026-12-06
+
+Native Kestrel agent tool hardening, built-in `web_search` and `web_fetch` tools, thinking-only stream retention, and CI DMG smoke verification + CycloneDX SBOM (also shipping the `0.93.11`–`0.93.13` `lfm3vl`, `draft-mtp`, Merlin removal, and `minicpm5_moe` milestones in GitHub Releases).
+
+### Added
+
+- **Built-in `web_search` and `web_fetch` agent tools (`ChatWebTools`, `ChatToolsService`, `ChatStore+Tools`, `ToolCallPresentation`)**:
+  zero-dependency native Swift web search and SSRF-hardened page fetcher with HTML-to-Markdown extraction, DNS + redirect IP validation blocking localhost/private/link-local networks, binary content-type rejection, and a 20-calls/minute session rate limit.
+- **CI release pre-flight, DMG smoke test, and CycloneDX SBOM (`.github/workflows/build.yml`, `scripts/release.sh`)**:
+  added pre-build `CHANGELOG.md` tag verification, post-package read-only DMG mount + `codesign` + `lipo` + `llama-server` smoke checks, CycloneDX 1.5 `sbom.cdx.json` generation, and atomic patch-series + unit-test gates in `scripts/release.sh`.
+
+### Fixed
+
+- **Shell tool process-group timeout and macOS `PATH` (`patches/llama/0107-tools-subproc-hardening.patch`, `VideoRuntimeAvailability`)**:
+  spawned tool subprocesses in their own process group (`POSIX_SPAWN_SETPGROUP` / `setpgid`) and killed `-pid` on timeout so background grandchildren never keep stdout pipes open past deadline; prioritized `/opt/homebrew/bin` and `/usr/local/bin` ahead of `/usr/bin` on macOS.
+- **Thinking-only stream retention and upgrade hygiene (`ChatStore+Streaming`, `ChatMessageViews`, `Support`)**:
+  preserved `<think>...</think>` bubbles when a reasoning model finishes with empty visible `content` (auto-expanding the reasoning bubble once finished while keeping empty-body turns out of future prompt histories), and swept legacy `chatAgentEngine` UserDefaults keys on launch.
+
+## [0.93.13] - 2026-12-06
+
+Removed the parallel Merlin side-agent in favor of Kestrel's single native Chat Agent, and added MiniCPM5-MoE (`minicpm5_moe`) engine support.
+
+### Added
+
+- **MiniCPM5-MoE (`minicpm5_moe`) engine support (`patches/llama/0106-minicpm5-moe.patch`)**:
+  added `LLM_ARCH_MINICPM5_MOE` (`src/models/minicpm5-moe.cpp`), leading dense blocks, grouped/shared experts, attention gating, and native XML tool-call template recognition (`EngineToolTemplate`).
+
+### Removed
+
+- **Merlin side-agent & eval harness (`Sources/Merlin*`, `MerlinChatService`)**:
+  removed 15,073 lines of duplicate side-agent scaffolding so every improvement lands directly in Kestrel's single native Chat Agent.
+
+## [0.93.12] - 2026-12-06
+
+Speculative decoding stability fix (`draft-mtp`) and model-agnostic GGUF metadata handling.
+
+### Fixed
+
+- **`draft-mtp` cold-stash `SIGSEGV` (`patches/llama/0006-common-and-spec.patch`)**:
+  fixed speculative decoding crash on cold stash initialization.
+
+## [0.93.11] - 2026-12-06
+
+LFM3-VL vision projector support in the vendored inference engine.
+
+### Added
+
+- **`lfm3vl` vision projector (`patches/llama/0105-lfm3vl.patch`)**:
+  added multimodal vision projection support for `lfm3vl` (`Liquid-Fusion-VL`) models.
+
 ## [0.93.10] - 2026-12-04
 
 Qwen4 (`qwen4exp`) engine + Merlin support, PLE-aware MoE VRAM planning, and 8 GB GPU stability guards.
