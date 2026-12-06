@@ -73,7 +73,7 @@ public enum MerlinShell {
         /// PATH/HOME/TMPDIR/LANG/LC_ALL — the same allowlist shape the eval
         /// harness uses, so kernel and harness sandboxes stay comparable.
         public static let defaultEnvironment: [String: String] = [
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin",
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
             "HOME": NSHomeDirectory(),
             "TMPDIR": NSTemporaryDirectory(),
             "LANG": "en_US.UTF-8",
@@ -192,6 +192,9 @@ public enum MerlinShell {
             + "(allow default)"
             + "(deny network*)"
             + "(deny file-write*)"
+            + "(allow file-write* (literal \"/dev/null\"))"
+            + "(allow file-write* (literal \"/dev/zero\"))"
+            + "(allow file-write* (literal \"/dev/dtracehelper\"))"
             + "(allow file-write* (subpath \"\(workspaceRoot)\"))"
             + "(allow file-write* (subpath \"\(scratchTMPDIR)\"))"
             + "(deny file-read* (subpath \"\(realHome)\"))"
@@ -229,7 +232,7 @@ public enum MerlinShell {
     /// rephrase; a false negative costs the operator's home directory.
     public static func commandReferencesOutsideWorkspace(_ command: String, workspaceRoot: String) -> Bool {
         let allowedPrefixes = [
-            "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin",
+            "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin",
             "/usr/share", "/System", "/Library", "/dev/null", "/dev/stdin",
             "/dev/stdout", "/dev/stderr", "/private/tmp", "/tmp", "/var/folders",
         ]

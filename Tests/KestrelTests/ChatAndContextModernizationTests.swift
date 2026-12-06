@@ -412,7 +412,7 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
     }
 
-    private func writeMinimalArchGGUF(at url: URL, architecture: String) throws {
+    private func writeMinimalArchGGUF(at url: URL, architecture: String, chatTemplate: String? = nil) throws {
         var data = Data("GGUF".utf8)
         func u32(_ value: UInt32) {
             withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
@@ -423,8 +423,11 @@ final class ChatAndContextModernizationTests: CheckCase {
         func string(_ value: String) {
             u64(UInt64(value.utf8.count)); data.append(contentsOf: value.utf8)
         }
-        u32(3); u64(0); u64(1)
+        u32(3); u64(0); u64(chatTemplate == nil ? 1 : 2)
         string("general.architecture"); u32(8); string(architecture)
+        if let chatTemplate {
+            string("tokenizer.chat_template"); u32(8); string(chatTemplate)
+        }
         try data.write(to: url)
     }
 
@@ -492,6 +495,31 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(profile.toolCallMode, .nativeTools)
         XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
     }
+
+    func testUnknownFilenameResolvesProfileFromGGUFArchitectureAndTemplate() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-agnostic-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let archModel = tmpDir.appendingPathComponent("ArbitraryModel-9B.gguf")
+        try writeMinimalArchGGUF(at: archModel, architecture: "qwen35")
+        XCTAssertEqual(MerlinProfileStore.detectFamily(modelName: archModel.path), "qwen3.5")
+        let archProfile = MerlinProfileStore().profile(for: archModel.path)
+        XCTAssertEqual(archProfile.family, "qwen3.5")
+        XCTAssertEqual(archProfile.toolCallMode, .nativeTools)
+
+        let templateModel = tmpDir.appendingPathComponent("BrandNewArch-7B.gguf")
+        try writeMinimalArchGGUF(
+            at: templateModel,
+            architecture: "future-arch",
+            chatTemplate: "{% if tools %}<tool_call><function=demo><parameter=x>{% endif %}<think>"
+        )
+        let templateProfile = MerlinProfileStore().profile(for: templateModel.path)
+        XCTAssertEqual(templateProfile.family, "unknown")
+        XCTAssertEqual(templateProfile.toolCallMode, .nativeTools)
+        XCTAssertEqual(templateProfile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -520,5 +548,6 @@ extension ChatAndContextModernizationTests {
             .init(name: "testStrataPLESidecarFilteredFromModels") { try $0.testStrataPLESidecarFilteredFromModels() },
             .init(name: "testLoopedArchitectureCapsMicroBatchOn8GBVRAM") { try $0.testLoopedArchitectureCapsMicroBatchOn8GBVRAM() },
             .init(name: "testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools") { $0.testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools() },
+            .init(name: "testUnknownFilenameResolvesProfileFromGGUFArchitectureAndTemplate") { try $0.testUnknownFilenameResolvesProfileFromGGUFArchitectureAndTemplate() },
         ])
 }

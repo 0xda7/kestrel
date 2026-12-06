@@ -445,7 +445,7 @@ index c5043a4a8..b4e8e6eb3 100644
 +            batch.clear();
 +            for (size_t i = 0; i < cold_rows[seq_id].size(); ++i) {
 +                const int32_t idx = batch.add(cold_rows[seq_id][i].id, cold_rows[seq_id][i].pos, seq_id, false);
-+                batch.set_embd(idx, { (const float *) cold_h[seq_id].data() + (size_t) i * n_embd, (size_t) n_embd });
++                batch.set_embd_state(idx, { (const float *) cold_h[seq_id].data() + (size_t) i * n_embd, 1, (size_t) n_embd });
 +            }
 +
 +            const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
@@ -533,10 +533,10 @@ index c5043a4a8..b4e8e6eb3 100644
 +                for (size_t k = 0; k < entries.size(); ++k) {
 +                    const llama_seq_id seq_id = entries[k].seq_id;
 +
-+                    if (cold_step(seq_id) && cold_rows[seq_id].size() < cold_max) {
++                    if (cold_step(seq_id) && cold_rows[seq_id].size() < cold_max && entries[k].state.data != nullptr) {
 +                        cold_rows[seq_id].push_back({ entries[k].id, entries[k].pos[0] });
 +                        cold_h[seq_id].insert(cold_h[seq_id].end(),
-+                                entries[k].embd.data, entries[k].embd.data + (size_t) n_embd);
++                                entries[k].state.data, entries[k].state.data + (size_t) n_embd);
 +                        continue;
 +                    }
 +

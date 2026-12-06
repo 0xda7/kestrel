@@ -1241,6 +1241,7 @@ final class MerlinChecks3: CheckCase {
         XCTAssertTrue(profile.contains("(allow default)"), profile)
         XCTAssertTrue(profile.contains("(deny network*)"), "network is denied: \(profile)")
         XCTAssertTrue(profile.contains("(deny file-write*)"), profile)
+        XCTAssertTrue(profile.contains("(allow file-write* (literal \"/dev/null\"))"), profile)
         XCTAssertTrue(profile.contains("(allow file-write* (subpath \"/tmp/ws\"))"), profile)
         XCTAssertTrue(profile.contains("(deny file-read* (subpath \"/Users/operator\"))"),
                       "the real HOME is mapped out: \(profile)")
@@ -1317,6 +1318,18 @@ final class MerlinChecks3: CheckCase {
             }, "screening must refuse outside paths")
             XCTAssertTrue(write.contains("confinement: screening fallback"), write)
         }
+    }
+
+    func testShellRunAllowsDevNullAndPythonUnderSeatbelt() async throws {
+        let workspace = try makeWorkspace()
+        let ledger = try makeLedger(workspace)
+        let registry = MerlinToolRegistry(workspace: workspace, ledger: ledger)
+        let result = try await registry.execute(
+            name: "shell_run",
+            argumentsJSON: #"{"command": "echo ok >/dev/null && python3 -c 'print(42)' 2>/dev/null"}"#,
+            turn: 1)
+        XCTAssertTrue(result.hasPrefix("exit 0\n"), result)
+        XCTAssertTrue(result.contains("42"), result)
     }
 
     /// The N2 DETECTED hang, closed: a backgrounded grandchild under a
@@ -1659,6 +1672,7 @@ final class MerlinChecks3: CheckCase {
             .init(name: "testSeatbeltProfileContentPinned") { try $0.testSeatbeltProfileContentPinned() },
             .init(name: "testHonestSchemaTextNeverClaimsNetworkDisabled") { try $0.testHonestSchemaTextNeverClaimsNetworkDisabled() },
             .init(name: "testShellRunLiveBoundaryProof") { try await $0.testShellRunLiveBoundaryProof() },
+            .init(name: "testShellRunAllowsDevNullAndPythonUnderSeatbelt") { try await $0.testShellRunAllowsDevNullAndPythonUnderSeatbelt() },
             .init(name: "testShellRunProcessGroupKillBoundsBackgroundedGrandchild") { try await $0.testShellRunProcessGroupKillBoundsBackgroundedGrandchild() },
             .init(name: "testJSEvalWatchdogTimesOutAndKernelContinues") { try await $0.testJSEvalWatchdogTimesOutAndKernelContinues() },
             .init(name: "testVerifierDataFramingAndFirstLineVerdict") { try $0.testVerifierDataFramingAndFirstLineVerdict() },

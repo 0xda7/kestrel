@@ -280,18 +280,66 @@ public final class MerlinProfileStore: @unchecked Sendable {
         for (marker, family) in markers where lowered.contains(marker) {
             return family
         }
+        if FileManager.default.fileExists(atPath: modelName),
+           let arch = GGUFMetadataCache.metadata(at: modelName)?.string(for: "general.architecture"),
+           let mapped = family(forGGUFArchitecture: arch) {
+            return mapped
+        }
         return "unknown"
+    }
+
+    private static func family(forGGUFArchitecture rawArch: String) -> String? {
+        switch rawArch.lowercased() {
+        case "qwen35", "qwen35moe":
+            return "qwen3.5"
+        case "qwen4", "qwen4moe", "qwen4exp":
+            return "qwen4"
+        case "qwen3", "qwen3moe":
+            return "qwen3"
+        case "lfm3", "lfm3vl":
+            return "lfm3"
+        case "lfm2", "lfm2moe":
+            return "lfm2.5"
+        case "gemma4":
+            return "gemma-4"
+        case "gemma3":
+            return "gemma-3"
+        case "nemotron_h", "nemotron":
+            return "nemotron"
+        case "glm4", "glm4moe":
+            return "glm-4"
+        case "llama":
+            return "llama-3"
+        default:
+            return nil
+        }
     }
 
     /// The effective profile for a model path/name: the family matrix row,
     /// with an unknown family upgraded to rung 1 when a previous session
-    /// already banked its promotion.
+    /// already banked its promotion, or when GGUF template introspection
+    /// detects native tool-calling syntax.
     public func profile(for modelName: String) -> MerlinModelProfile {
         let family = Self.detectFamily(modelName: modelName)
         lock.lock()
-        defer { lock.unlock() }
-        if let profile = profiles[family] {
-            return profile
+        let existing = profiles[family]
+        lock.unlock()
+        if family == "unknown",
+           (existing?.toolCallMode ?? .rescue) == .rescue,
+           FileManager.default.fileExists(atPath: modelName),
+           EngineToolTemplate.activeModelSpeaksNativeToolCalls(modelName) {
+            let minTokens = EngineToolTemplate.activeModelSupportsThinking(modelName)
+                ? MerlinModelProfile.sparkReasoningFloor
+                : MerlinModelProfile.defaultMinCompletionTokens
+            return MerlinModelProfile(
+                family: "unknown",
+                toolCallMode: .nativeTools,
+                minCompletionTokens: minTokens,
+                templateNotes: "Detected native tool-calling syntax from GGUF chat template metadata."
+            )
+        }
+        if let existing {
+            return existing
         }
         return MerlinModelProfile.unknownProfile(mode: .rescue)
     }
