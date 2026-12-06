@@ -47,7 +47,6 @@ struct ChatMainView: View {
     @EnvironmentObject var control: ControlPanelState
     @Environment(\.openWindow) private var openWindow
     @StateObject private var chat = ChatStore()
-    @StateObject private var merlin = MerlinChatService()
     @AppStorage(SettingsKeys.modelPath) private var modelPath = ""
     @AppStorage(SettingsKeys.routerMode) private var routerMode = false
     @AppStorage(SettingsKeys.chatSelectedModel) private var chatSelectedModel = ""
@@ -105,7 +104,6 @@ struct ChatMainView: View {
                 .frame(width: 0, height: 0)
         }
         .environmentObject(chat)
-        .environmentObject(merlin)
         .environment(\.chatFontScale, ChatFont.clamp(chatFontScale))
         .background {
             // ⌘= as well as ⌘+, since the unshifted key is what most keyboards send;
@@ -164,13 +162,6 @@ struct ChatMainView: View {
 
     private var chatDetail: some View {
         NativeChatView()
-            // Mission Merlin slice 5 (AMENDMENT 3 option (a)): the minimal
-            // Merlin surface — a context menu on the chat detail that runs the
-            // composer draft as a Merlin task when the "Agent engine" toggle
-            // (Chat settings → Agents) is set to Merlin and the local engine
-            // is up. The modifier renders nothing itself when the toggle is
-            // classic, so the legacy loop is untouched.
-            .modifier(MerlinChatContextModifier())
     }
 
     private var windowBackdropColor: Color {

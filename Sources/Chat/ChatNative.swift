@@ -132,7 +132,6 @@ struct NativeChatView: View {
     @Environment(\.chatFontScale) private var chatFontScale
     @EnvironmentObject var server: ServerController
     @EnvironmentObject var chat: ChatStore
-    @EnvironmentObject var merlin: MerlinChatService
     @EnvironmentObject var models: ModelStore
     @EnvironmentObject var control: ControlPanelState
     @AppStorage(SettingsKeys.chatTemp) private var temperature = 0.7
@@ -201,8 +200,6 @@ struct NativeChatView: View {
     @State private var headerTitle = ""
     @AppStorage(SettingsKeys.appAccent) private var accentRaw = AppTheme.defaultKey
     @AppStorage(SettingsKeys.agentToolsEnabled) private var agentToolsEnabled = false
-    @AppStorage(MerlinChatKeys.chatAgentEngine) private var agentEngineRaw = MerlinAgentEngine.appStorageDefault
-    @State private var merlinHint: String?
     // True while the conversation's end is on screen (inverted scroll rests here).
     @State private var atBottom = true
     // Set when the reader scrolls away mid-answer; the bubble renders it until
@@ -970,155 +967,10 @@ struct NativeChatView: View {
         .padding(.vertical, 9)
     }
 
-    private var isMerlinEngine: Bool {
-        (MerlinAgentEngine(rawValue: agentEngineRaw) ?? .classic) == .merlin
-    }
-
-    private var merlinActiveRoute: InferenceRoute? {
-        let route = InferenceRoutes.active()
-        return route?.isConfigured == true ? route : nil
-    }
-
-    private var effectiveMerlinModelPath: String {
-        MerlinChatService.effectiveModelPath(
-            modelPath: modelPath,
-            routerMode: routerMode,
-            selectedRouterModel: chatSelectedModel
-        )
-    }
-
-    private var merlinBackendReady: Bool {
-        merlinActiveRoute != nil || (server.state == .running && !effectiveMerlinModelPath.isEmpty)
-    }
-
-    private var merlinComposerBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.appAccent)
-                Text("Merlin")
-                    .font(.caption.weight(.semibold))
-                if merlin.isRunning {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Running…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(merlinBackendReady
-                         ? "Ready"
-                         : "Start server")
-                        .font(.caption)
-                        .foregroundStyle(merlinBackendReady ? .secondary : Color.orange)
-                }
-                if let ws = merlin.lastWorkspacePath, !ws.isEmpty {
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: ws)])
-                    } label: {
-                        Label("Workspace", systemImage: "folder")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(ws)
-                }
-                Spacer(minLength: 8)
-                if merlin.isRunning {
-                    Button {
-                        merlin.cancel()
-                    } label: {
-                        Label("Stop Merlin", systemImage: "stop.fill")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(.red.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.red)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    let hasDraft = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    if hasDraft && merlinBackendReady {
-                        Button {
-                            triggerMerlinTask()
-                        } label: {
-                            Label("Run Merlin Task", systemImage: "play.fill")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color.appAccent, in: Capsule())
-                                .foregroundStyle(.white)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .help("Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩).")
-                    } else {
-                        Button {
-                            triggerMerlinTask()
-                        } label: {
-                            Label("Run Merlin Task", systemImage: "play.fill")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(Color.appAccent.opacity(0.16), in: Capsule())
-                                .foregroundStyle(Color.appAccent)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Run the current prompt in Merlin's verified, sandboxed agent loop (⌘↩).")
-                    }
-                }
-            }
-            if let merlinHint {
-                Text(merlinHint)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .glassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func triggerMerlinTask() {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            inputFocused = true
-            merlinHint = "Type your task below, then click Run Merlin Task (or press ⌘↩)."
-            return
-        }
-        guard merlinBackendReady else {
-            merlinHint = "Start the server first to run a Merlin task."
-            return
-        }
-        guard !merlin.isRunning else { return }
-        merlinHint = nil
-        if chat.current == nil {
-            chat.newConversation()
-        }
-        draft = ""
-        attachments = []
-        images = []
-        if let id = chat.currentID {
-            chat.clearActiveDraft(for: id)
-        }
-        let targetPort = port
-        let targetModel = effectiveMerlinModelPath
-        let targetRoute = merlinActiveRoute
-        Task { @MainActor in
-            await merlin.run(goal: trimmed, serverPort: targetPort,
-                             modelPath: targetModel, route: targetRoute, store: chat)
-        }
-    }
-
     private var composerRow: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let used = chat.contextUsed, contextLimit > 0 {
                 contextMeter(used: used, limit: contextLimit)
-            }
-            if isMerlinEngine {
-                merlinComposerBar
             }
             messageField
             HStack(alignment: .center, spacing: 10) {
@@ -1190,17 +1042,8 @@ struct NativeChatView: View {
         }
             .frame(height: 64)
             .onChange(of: draft) { _, value in
-                chat.activeDraftText = value
-                if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    merlinHint = nil
-                }
                 absorbLargeDraft(value)
                 scheduleDraftSave()
-            }
-            .onChange(of: chat.merlinClearDraftRevision) { _, _ in
-                draft = ""
-                attachments = []
-                images = []
             }
             .onPasteCommand(of: [.image, .png, .tiff, .fileURL]) { _ in
                 pasteFromClipboard()
@@ -1256,7 +1099,6 @@ struct NativeChatView: View {
         draftOwnerID = conversationID
         let saved = chat.conversations.first(where: { $0.id == conversationID })?.draft
         draft = saved?.text ?? ""
-        chat.activeDraftText = draft
         attachments = saved?.attachments ?? []
         images = saved?.imageURIs ?? []
     }
@@ -2410,7 +2252,6 @@ struct NativeChatView: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         draft = ""
-        chat.activeDraftText = ""
         let files = attachments
         let imgs = images
         attachments = []

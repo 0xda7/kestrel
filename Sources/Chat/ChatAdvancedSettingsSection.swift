@@ -14,11 +14,6 @@ struct ChatAdvancedSettingsSection: View {
     @AppStorage(SettingsKeys.toolGrammarMode) private var toolGrammarMode = "auto"
     @AppStorage(SettingsKeys.jsSandboxEnabled) private var jsSandboxEnabled = false
     @AppStorage(SettingsKeys.memoryToolsEnabled) private var memoryToolsEnabled = true
-    /// Mission Merlin slice 5: the agent-engine toggle. Raw-value pattern of
-    /// chatSortOrder above; default classic (AMENDMENT 3). Reset deliberately
-    /// spares it — like chatSortOrder, it is an engine choice, not a tunable,
-    /// and reset() below lists the same keys it listed before this slice.
-    @AppStorage(MerlinChatKeys.chatAgentEngine) private var agentEngineRaw = MerlinAgentEngine.appStorageDefault
     @State private var blockedToolModels: [String] = ToolSupport.blockedModels
     @AppStorage(SettingsKeys.memoryArchiveHookURL) private var archiveHookURL = ""
     /// KES-08: the receiver token lives in the local secret store, not UserDefaults.
@@ -224,31 +219,6 @@ struct ChatAdvancedSettingsSection: View {
                                    help: "How many recent tokens DRY scans. 0 disables it.")
                 }
             }
-            }
-
-            if destination == .agents {
-                // Mission Merlin slice 5 (AMENDMENT 3): the engine toggle,
-                // first row of the Agents tab so it frames the tool rows
-                // below it. Default classic — flipping the default is an
-                // operator-approved moment after the eval gate passes.
-                ChatSettingsGroup(title: "Agent engine") {
-                    SettingsRow(icon: "wand.and.stars",
-                                title: "Agent engine",
-                                help: "Merlin is the new small-model agent kernel; Classic is the legacy loop. With Merlin, use \"Run as Merlin task\" from the chat's context menu to launch a task with the composer text.") {
-                        Picker("", selection: $agentEngineRaw) {
-                            Text("Merlin").tag(MerlinAgentEngine.merlin.rawValue)
-                            Text("Classic").tag(MerlinAgentEngine.classic.rawValue)
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: Self.controlColumn)
-                        .labelsHidden()
-                    }
-                    Text("Merlin is the new small-model agent kernel; Classic is the legacy loop.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 10)
-                }
             }
 
             if destination == .agents {

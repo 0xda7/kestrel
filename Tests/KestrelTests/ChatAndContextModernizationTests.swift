@@ -340,28 +340,6 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(wireObj?["_malformed_arguments"] as? String, truncated)
     }
 
-    func testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor() {
-        XCTAssertEqual(
-            MerlinProfileStore.detectFamily(modelName: "Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf"),
-            "nemotron"
-        )
-        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Nemotron-3-Nano-4B-Coding-Agent-Q4_K_M.gguf")
-        XCTAssertEqual(profile.family, "nemotron")
-        XCTAssertEqual(profile.toolCallMode, .nativeTools)
-        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
-    }
-
-    func testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor() {
-        XCTAssertEqual(
-            MerlinProfileStore.detectFamily(modelName: "Qwopus3.5-9B-coder-Exp-Q3_K_M.gguf"),
-            "qwen3.5"
-        )
-        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Qwopus3.5-9B-coder-Exp-Q3_K_M.gguf")
-        XCTAssertEqual(profile.family, "qwen3.5")
-        XCTAssertEqual(profile.toolCallMode, .nativeTools)
-        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
-    }
-
     func testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges() throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kestrel-arch-cache-\(UUID().uuidString)")
@@ -388,28 +366,6 @@ final class ChatAndContextModernizationTests: CheckCase {
         <|message_assistant|><|content_tool_json|>{"name": "fn", "args": {}}<|end_message|>
         """
         XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: inklingTemplate))
-    }
-
-    func testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor() {
-        XCTAssertEqual(
-            MerlinProfileStore.detectFamily(modelName: "LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf"),
-            "lfm3"
-        )
-        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf")
-        XCTAssertEqual(profile.family, "lfm3")
-        XCTAssertEqual(profile.toolCallMode, .nativeTools)
-        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
-    }
-
-    func testQwen4MerlinProfileDetectedAsNativeToolsWithReasoningFloor() {
-        XCTAssertEqual(
-            MerlinProfileStore.detectFamily(modelName: "Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3.gguf"),
-            "qwen4"
-        )
-        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3.gguf")
-        XCTAssertEqual(profile.family, "qwen4")
-        XCTAssertEqual(profile.toolCallMode, .nativeTools)
-        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
     }
 
     private func writeMinimalArchGGUF(at url: URL, architecture: String, chatTemplate: String? = nil) throws {
@@ -487,38 +443,13 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertNil(ServerSettings.loopedUbatchCap(forModel: looped.path, gpuVRAMMB: 16384))
     }
 
-    func testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools() {
-        let family = MerlinProfileStore.detectFamily(modelName: "Liquid-Fusion-VL-2B-Q8_0.gguf")
-        XCTAssertEqual(family, "lfm3")
-        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Liquid-Fusion-VL-2B-Q8_0.gguf")
-        XCTAssertEqual(profile.family, "lfm3")
-        XCTAssertEqual(profile.toolCallMode, .nativeTools)
-        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
-    }
-
-    func testUnknownFilenameResolvesProfileFromGGUFArchitectureAndTemplate() throws {
-        let tmpDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kestrel-agnostic-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-
-        let archModel = tmpDir.appendingPathComponent("ArbitraryModel-9B.gguf")
-        try writeMinimalArchGGUF(at: archModel, architecture: "qwen35")
-        XCTAssertEqual(MerlinProfileStore.detectFamily(modelName: archModel.path), "qwen3.5")
-        let archProfile = MerlinProfileStore().profile(for: archModel.path)
-        XCTAssertEqual(archProfile.family, "qwen3.5")
-        XCTAssertEqual(archProfile.toolCallMode, .nativeTools)
-
-        let templateModel = tmpDir.appendingPathComponent("BrandNewArch-7B.gguf")
-        try writeMinimalArchGGUF(
-            at: templateModel,
-            architecture: "future-arch",
-            chatTemplate: "{% if tools %}<tool_call><function=demo><parameter=x>{% endif %}<think>"
-        )
-        let templateProfile = MerlinProfileStore().profile(for: templateModel.path)
-        XCTAssertEqual(templateProfile.family, "unknown")
-        XCTAssertEqual(templateProfile.toolCallMode, .nativeTools)
-        XCTAssertEqual(templateProfile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
+    func testMiniCPM5TemplateSpeaksNativeToolCalls() {
+        let minicpm5Template = """
+        Tool usage guidelines:
+        - When calling a function, return an XML object within <function ... </function> using:
+        <function name="function-name"><param name="param-name">param-value</param></function>
+        """
+        XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: minicpm5Template))
     }
 }
 
@@ -538,16 +469,11 @@ extension ChatAndContextModernizationTests {
             .init(name: "testWatchdogPrefillProgressKeepsPrefillTimeoutUntilFirstToken") { $0.testWatchdogPrefillProgressKeepsPrefillTimeoutUntilFirstToken() },
             .init(name: "testStreamBufferToolCallsAdvanceWatchdogOutOfPrefillState") { try $0.testStreamBufferToolCallsAdvanceWatchdogOutOfPrefillState() },
             .init(name: "testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500") { try $0.testWireSafeArgumentsJSONAndRequestHistoryPreventParseError500() },
-            .init(name: "testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testNemotronMerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
-            .init(name: "testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor") { $0.testQwopusMerlinProfileDetectedAsQwen35WithReasoningFloor() },
             .init(name: "testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges") { try $0.testUnsupportedArchCacheInvalidatedWhenEngineBinaryChanges() },
             .init(name: "testInklingTemplateSpeaksNativeToolCalls") { $0.testInklingTemplateSpeaksNativeToolCalls() },
-            .init(name: "testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testLfm3MerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
-            .init(name: "testQwen4MerlinProfileDetectedAsNativeToolsWithReasoningFloor") { $0.testQwen4MerlinProfileDetectedAsNativeToolsWithReasoningFloor() },
             .init(name: "testEstimatorExcludesLazyPLEAndUsesExpertPoolOn8GBGPU") { $0.testEstimatorExcludesLazyPLEAndUsesExpertPoolOn8GBGPU() },
             .init(name: "testStrataPLESidecarFilteredFromModels") { try $0.testStrataPLESidecarFilteredFromModels() },
             .init(name: "testLoopedArchitectureCapsMicroBatchOn8GBVRAM") { try $0.testLoopedArchitectureCapsMicroBatchOn8GBVRAM() },
-            .init(name: "testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools") { $0.testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools() },
-            .init(name: "testUnknownFilenameResolvesProfileFromGGUFArchitectureAndTemplate") { try $0.testUnknownFilenameResolvesProfileFromGGUFArchitectureAndTemplate() },
+            .init(name: "testMiniCPM5TemplateSpeaksNativeToolCalls") { $0.testMiniCPM5TemplateSpeaksNativeToolCalls() },
         ])
 }

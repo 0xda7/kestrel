@@ -134,7 +134,6 @@ final class SettingsCompletenessTests: CheckCase {
         suite.set("https://hooks.example.test/kestrel", forKey: SettingsKeys.memoryArchiveHookURL)
         suite.set("{\"1\":{}}", forKey: SettingsKeys.imagenInstances)
         suite.set("{\"m\":\"auto\"}", forKey: SettingsKeys.dflashModes)
-        suite.set("merlin", forKey: SettingsKeys.chatAgentEngine)
         suite.set("/tmp/models/keep-me.gguf", forKey: SettingsKeys.modelPath)
 
         SettingsKeys.resetOptionsToDefaults(defaults: suite)
@@ -149,8 +148,7 @@ final class SettingsCompletenessTests: CheckCase {
                                SettingsKeys.benchTG, SettingsKeys.benchDepth,
                                SettingsKeys.subtitleStyle, SettingsKeys.loadVision,
                                SettingsKeys.imageMaxTokens, SettingsKeys.memoryArchiveHookURL,
-                               SettingsKeys.imagenInstances, SettingsKeys.dflashModes,
-                               SettingsKeys.chatAgentEngine]
+                               SettingsKeys.imagenInstances, SettingsKeys.dflashModes]
         for key in newlyResettable {
             XCTAssertNil(suite.object(forKey: key), "\(key) must be cleared by the reset")
         }

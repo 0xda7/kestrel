@@ -48,18 +48,6 @@ final class ChatStore: ObservableObject {
     @Published var pendingToolPermission: PendingToolPermission?
     @Published var pendingAgentContinuation: PendingAgentContinuation?
     @Published var queuedMessage: QueuedChatMessage?
-    /// Live composer draft text (kept in sync without the 350ms persistence
-    /// debounce so UI controls like Merlin Run Draft activate immediately).
-    @Published var activeDraftText: String = ""
-    /// Monotonic signal incremented when an external runner (Merlin) consumes
-    /// and clears the composer draft.
-    @Published var merlinClearDraftRevision: Int = 0
-
-    func clearActiveDraft(for conversationID: UUID) {
-        activeDraftText = ""
-        merlinClearDraftRevision += 1
-        updateDraft(conversationID: conversationID, text: "", attachments: [], imageURIs: [])
-    }
     let live = LiveStream()
     static let streamingSession: URLSession = {
         let cfg = URLSessionConfiguration.default
