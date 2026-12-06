@@ -1654,6 +1654,8 @@ struct NativeChatView: View {
                 AppLog.chat.error("tool listing failed: \(error.localizedDescription)")
             }
             tools.append(ChatToolsService.builtinDatetimeTool)
+            tools.append(ChatToolsService.builtinWebSearchTool)
+            tools.append(ChatToolsService.builtinWebFetchTool)
         }
         if SettingsNumericCoercion.bool(SettingsKeys.jsSandboxEnabled, default: false) {
             tools.append(JavaScriptSandboxService.tool)

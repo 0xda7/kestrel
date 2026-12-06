@@ -71,6 +71,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Verify CHANGELOG entry before building
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { p = 1; next }
+            p && /^## \[/ { exit }
+            p { print }
+          ' CHANGELOG.md > /tmp/precheck-release-notes.md
+          if ! grep -q '[^[:space:]]' /tmp/precheck-release-notes.md; then
+            echo "::error::CHANGELOG.md has no '## [$VERSION]' section; stamp the Unreleased header before tagging (scripts/release.sh does it)"
+            exit 1
+          fi
+          echo "Verified CHANGELOG.md section for $VERSION"
+
       - name: Detect documentation-only PR
         if: github.event_name == 'pull_request'
         id: scope
@@ -187,6 +202,44 @@ jobs:
             spctl -a -t open --context context:primary-signature -v "$DMG"
           fi
 
+      - name: Smoke-test packaged DMG (${{ matrix.variant }})
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        env:
+          DEVELOPER_ID_APPLICATION: ${{ secrets.DEVELOPER_ID_APPLICATION }}
+        run: |
+          DMG=$(ls dist/*.dmg | head -1)
+          [ -n "$DMG" ] || { echo "::error::No packaged DMG found in dist/"; exit 1; }
+          MNT=$(mktemp -d)
+          cleanup() {
+            hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
+            rmdir "$MNT" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          hdiutil attach "$DMG" -readonly -nobrowse -noautoopen -mountpoint "$MNT" >/dev/null
+          APP="$MNT/Kestrel.app"
+          [ -d "$APP" ] || { echo "::error::Kestrel.app missing inside $DMG"; exit 1; }
+          codesign --verify --deep --strict "$APP"
+          if [ -n "${DEVELOPER_ID_APPLICATION:-}" ]; then
+            spctl -a -t exec -vv "$APP"
+          fi
+          APP_ARCHS=$(lipo -archs "$APP/Contents/MacOS/Kestrel")
+          ENGINE_ARCHS=$(lipo -archs "$APP/Contents/Resources/bin/llama-server")
+          [ "$APP_ARCHS" = "$KESTREL_TARGET_ARCH" ] || { echo "::error::Expected Kestrel arch $KESTREL_TARGET_ARCH, got $APP_ARCHS"; exit 1; }
+          [ "$ENGINE_ARCHS" = "$KESTREL_TARGET_ARCH" ] || { echo "::error::Expected llama-server arch $KESTREL_TARGET_ARCH, got $ENGINE_ARCHS"; exit 1; }
+          [ -d "$APP/Contents/Resources/bin/kernels" ] || { echo "::error::Metal kernels missing from bundled bin/kernels"; exit 1; }
+          for BIN in "$APP/Contents/MacOS/Kestrel" "$APP/Contents/Resources/bin/llama-server"; do
+            if otool -L "$BIN" | grep -E '/(opt/homebrew|usr/local)/'; then
+              echo "::error::$BIN links unbundled Homebrew/usr-local libraries"
+              exit 1
+            fi
+          done
+          if [ "$KESTREL_TARGET_ARCH" = "$(uname -m)" ] || { [ "${KESTREL_NO_AVX2:-}" = "1" ] && arch -x86_64 /usr/bin/true >/dev/null 2>&1; }; then
+            "$APP/Contents/Resources/bin/llama-server" --version
+            "$APP/Contents/Resources/bin/llama-server" --list-devices
+          else
+            echo "Skipping cross-arch binary execution ($KESTREL_TARGET_ARCH on $(uname -m))"
+          fi
+
       - name: Cleanup temporary signing keychain
         if: always() && steps.signing_cert.outputs.keychain_path != ''
         run: security delete-keychain "${{ steps.signing_cert.outputs.keychain_path }}" || true
@@ -221,6 +274,84 @@ jobs:
       - name: Checksums
         run: (cd dist && shasum -a 256 *.dmg > checksums.txt && cat checksums.txt)
 
+      - name: Generate CycloneDX SBOM
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          python3 - "$VERSION" <<'PY'
+          import datetime, glob, hashlib, json, os, re, sys, uuid
+
+          version = sys.argv[1]
+          with open("scripts/build-engines.sh", "r", encoding="utf-8") as fh:
+              build_script = fh.read()
+
+          def extract_pin(var_name):
+              m = re.search(rf'{var_name}="\$\{{{var_name}:-([a-f0-9]+)\}}"', build_script)
+              return m.group(1) if m else "unknown"
+
+          llama_sha = extract_pin("LLAMA_COMMIT")
+          whisper_sha = extract_pin("WHISPER_COMMIT")
+          sd_sha = extract_pin("SD_COMMIT")
+
+          components = [
+              {
+                  "type": "library",
+                  "name": "llama.cpp",
+                  "version": llama_sha,
+                  "purl": f"pkg:github/ggml-org/llama.cpp@{llama_sha}",
+                  "externalReferences": [{"type": "vcs", "url": "https://github.com/ggml-org/llama.cpp"}],
+              },
+              {
+                  "type": "library",
+                  "name": "whisper.cpp",
+                  "version": whisper_sha,
+                  "purl": f"pkg:github/ggml-org/whisper.cpp@{whisper_sha}",
+                  "externalReferences": [{"type": "vcs", "url": "https://github.com/ggml-org/whisper.cpp"}],
+              },
+              {
+                  "type": "library",
+                  "name": "stable-diffusion.cpp",
+                  "version": sd_sha,
+                  "purl": f"pkg:github/leejet/stable-diffusion.cpp@{sd_sha}",
+                  "externalReferences": [{"type": "vcs", "url": "https://github.com/leejet/stable-diffusion.cpp"}],
+              },
+          ]
+
+          for dmg_path in sorted(glob.glob("dist/*.dmg")):
+              h = hashlib.sha256()
+              with open(dmg_path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              components.append({
+                  "type": "application",
+                  "name": os.path.basename(dmg_path),
+                  "version": version,
+                  "hashes": [{"alg": "SHA-256", "content": h.hexdigest()}],
+              })
+
+          sbom = {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "serialNumber": f"urn:uuid:{uuid.uuid4()}",
+              "version": 1,
+              "metadata": {
+                  "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "component": {
+                      "type": "application",
+                      "name": "Kestrel",
+                      "version": version,
+                      "licenses": [{"license": {"id": "GPL-3.0-or-later"}}],
+                  },
+              },
+              "components": components,
+          }
+
+          with open("dist/sbom.cdx.json", "w", encoding="utf-8") as out:
+              json.dump(sbom, out, indent=2)
+              out.write("\n")
+          PY
+          python3 -m json.tool dist/sbom.cdx.json >/dev/null
+          cat dist/sbom.cdx.json
+
       # Pull the section for this tag's version out of CHANGELOG.md so the
       # release body shows the human-written notes; generate_release_notes then
       # appends the auto commit/PR list under it.
@@ -244,5 +375,6 @@ jobs:
           files: |
             dist/*.dmg
             dist/checksums.txt
+            dist/sbom.cdx.json
           body_path: release-notes.md
           generate_release_notes: true

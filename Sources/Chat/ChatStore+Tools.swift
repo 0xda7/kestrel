@@ -194,6 +194,10 @@ extension ChatStore {
                     result = await JavaScriptSandboxService.execute(arguments: arguments)
                 } else if request.name == ChatToolsService.datetimeToolName {
                     result = ChatToolsService.executeDatetime(arguments: arguments)
+                } else if request.name == ChatToolsService.webSearchToolName {
+                    result = await ChatToolsService.executeWebSearch(arguments: arguments)
+                } else if request.name == ChatToolsService.webFetchToolName {
+                    result = await ChatToolsService.executeWebFetch(arguments: arguments)
                 } else if ChatMemoryService.toolNames.contains(request.name) {
                     result = await MainActor.run {
                         self?.runMemoryTool(request.name, arguments: arguments)

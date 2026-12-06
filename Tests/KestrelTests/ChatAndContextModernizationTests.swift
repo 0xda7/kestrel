@@ -451,6 +451,118 @@ final class ChatAndContextModernizationTests: CheckCase {
         """
         XCTAssertTrue(EngineToolTemplate.speaksNativeToolCalls(template: minicpm5Template))
     }
+
+    @MainActor
+    func testFinalizedStreamedTextPreservesReasoningOnlyCompletion() {
+        let finalized = ChatStore.finalizedStreamedText(visible: "", reasoning: "Step 1: factor 24.")
+        XCTAssertFalse(finalized.hasVisibleAnswer)
+        XCTAssertTrue(finalized.hadReasoning)
+        XCTAssertEqual(finalized.text, "<think>Step 1: factor 24.</think>")
+
+        let msg = ChatMessage(role: "assistant", content: finalized.text)
+        XCTAssertEqual(msg.parts.thinking, "Step 1: factor 24.")
+        XCTAssertEqual(msg.parts.body, "")
+
+        // ChatStore.finish must retain the reasoning-only message rather than deleting it,
+        // while requestHistory omits empty-body turns from subsequent wire prompts.
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kestrel-thinkonly-\(UUID().uuidString)", isDirectory: true)
+        let previous = ChatStore.storeDirectoryOverride
+        ChatStore.storeDirectoryOverride = scratch
+        defer {
+            ChatStore.storeDirectoryOverride = previous
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        let store = ChatStore()
+        store.newConversation()
+        let convID = store.conversations[0].id
+        store.conversations[0].messages.append(ChatMessage(role: "user", content: "Solve it"))
+        store.conversations[0].messages.append(ChatMessage(role: "assistant", content: ""))
+        store.finish(conversation: convID, text: finalized.text, speed: nil)
+
+        XCTAssertEqual(store.conversations[0].messages.count, 2)
+        XCTAssertEqual(store.conversations[0].messages[1].parts.thinking, "Step 1: factor 24.")
+        XCTAssertEqual(store.conversations[0].messages[1].parts.body, "")
+
+        let history = ChatStore.requestHistory(
+            system: "Sys",
+            summary: nil,
+            messages: store.conversations[0].messages,
+            from: 0,
+            supportsToolRole: true
+        )
+        XCTAssertEqual(history.count, 2) // system + user; empty-body thinking turn omitted
+    }
+
+    func testClearStaleLanguageAlsoRemovesLegacyChatAgentEngineKey() {
+        let suiteName = "kestrel-stale-keys-\(UUID().uuidString)"
+        let suite = UserDefaults(suiteName: suiteName)!
+        defer { suite.removePersistentDomain(forName: suiteName) }
+
+        suite.set("es", forKey: "lang")
+        suite.set("merlin", forKey: "chatAgentEngine")
+        SettingsKeys.clearStaleLanguage(in: suite)
+
+        XCTAssertNil(suite.object(forKey: "lang"))
+        XCTAssertNil(suite.object(forKey: "chatAgentEngine"))
+    }
+
+    func testBuiltinWebToolsSchemaSSRFAndHTMLMarkdownExtraction() throws {
+        XCTAssertEqual(ChatToolsService.schemaProblems(for: ChatToolsService.builtinWebSearchTool), [])
+        XCTAssertEqual(ChatToolsService.schemaProblems(for: ChatToolsService.builtinWebFetchTool), [])
+        XCTAssertFalse(ChatToolsService.builtinWebSearchTool.writesData)
+        XCTAssertFalse(ChatToolsService.builtinWebFetchTool.writesData)
+        XCTAssertFalse(ChatToolsService.builtinWebSearchTool.usesCwd)
+        XCTAssertFalse(ChatToolsService.builtinWebFetchTool.usesCwd)
+
+        let blockedURLs = [
+            "http://127.0.0.1:8080/v1/models",
+            "http://localhost:3000",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://192.168.1.1/admin",
+            "http://10.0.0.5/",
+            "http://[::1]:8080/",
+            "http://[::ffff:127.0.0.1]/",
+            "file:///etc/passwd",
+        ]
+        for raw in blockedURLs {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertNotNil(ChatWebTools.validatePublicHTTPURL(url, resolveHost: { _ in [] }),
+                            "Expected SSRF guard to block \(raw)")
+        }
+
+        let publicURL = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        XCTAssertNil(ChatWebTools.validatePublicHTTPURL(publicURL, resolveHost: { _ in ["93.184.216.34"] }))
+        XCTAssertNotNil(ChatWebTools.validatePublicHTTPURL(publicURL, resolveHost: { _ in ["127.0.0.1"] }),
+                        "DNS rebinding to loopback must be blocked")
+
+        let html = """
+        <html><head><title>Example &amp; Guide</title>
+        <style>body{display:none}</style></head>
+        <body><script>alert('x')</script>
+        <h1>Main Title</h1>
+        <p>Read <a href="https://example.com/a">the docs</a> carefully.</p>
+        <pre>swift test</pre>
+        </body></html>
+        """
+        let parsed = ChatWebTools.htmlToMarkdown(html)
+        XCTAssertEqual(parsed.title, "Example & Guide")
+        XCTAssertTrue(parsed.markdown.contains("# Main Title"))
+        XCTAssertTrue(parsed.markdown.contains("[the docs](https://example.com/a)"))
+        XCTAssertTrue(parsed.markdown.contains("```\nswift test\n```"))
+        XCTAssertFalse(parsed.markdown.contains("alert"))
+        XCTAssertFalse(parsed.markdown.contains("display:none"))
+
+        let ddgSample = """
+        <div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fswift.org%2F&amp;rut=abc">Swift.org</a>
+        <a class="result__snippet">The Swift Programming Language &amp; Compiler</a></div>
+        """
+        let hits = ChatWebTools.parseDuckDuckGoHTML(ddgSample, maxResults: 5)
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertEqual(hits[0].title, "Swift.org")
+        XCTAssertEqual(hits[0].url, "https://swift.org/")
+        XCTAssertEqual(hits[0].snippet, "The Swift Programming Language & Compiler")
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -475,5 +587,8 @@ extension ChatAndContextModernizationTests {
             .init(name: "testStrataPLESidecarFilteredFromModels") { try $0.testStrataPLESidecarFilteredFromModels() },
             .init(name: "testLoopedArchitectureCapsMicroBatchOn8GBVRAM") { try $0.testLoopedArchitectureCapsMicroBatchOn8GBVRAM() },
             .init(name: "testMiniCPM5TemplateSpeaksNativeToolCalls") { $0.testMiniCPM5TemplateSpeaksNativeToolCalls() },
+            .init(name: "testFinalizedStreamedTextPreservesReasoningOnlyCompletion") { $0.testFinalizedStreamedTextPreservesReasoningOnlyCompletion() },
+            .init(name: "testClearStaleLanguageAlsoRemovesLegacyChatAgentEngineKey") { $0.testClearStaleLanguageAlsoRemovesLegacyChatAgentEngineKey() },
+            .init(name: "testBuiltinWebToolsSchemaSSRFAndHTMLMarkdownExtraction") { try $0.testBuiltinWebToolsSchemaSSRFAndHTMLMarkdownExtraction() },
         ])
 }

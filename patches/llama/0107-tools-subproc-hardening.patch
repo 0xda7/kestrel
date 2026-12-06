@@ -1,0 +1,213 @@
+diff --git a/tools/server/server-tools.cpp b/tools/server/server-tools.cpp
+index 12e9dbb8c..8b2f9161f 100644
+--- a/tools/server/server-tools.cpp
++++ b/tools/server/server-tools.cpp
+@@ -182,6 +182,71 @@ public:
+             const std::function<bool(const std::string &)> & on_chunk = nullptr) const = 0;
+ };
+ 
++#if defined(__APPLE__)
++static std::string normalize_macos_tool_path(const std::string & existing) {
++    std::vector<std::string> raw;
++    {
++        std::istringstream iss(existing);
++        std::string item;
++        while (std::getline(iss, item, ':')) {
++            if (!item.empty()) {
++                raw.push_back(item);
++            }
++        }
++    }
++
++    std::vector<std::string> ordered;
++    std::unordered_set<std::string> seen;
++    auto append_unique = [&](const std::string & dir) {
++        if (!dir.empty() && seen.insert(dir).second) {
++            ordered.push_back(dir);
++        }
++    };
++
++    // Preserve any bundled app Resources/bin entry at index 0 ahead of Homebrew.
++    for (const auto & dir : raw) {
++        if (dir.find("/Contents/Resources/bin") != std::string::npos) {
++            append_unique(dir);
++        }
++    }
++    append_unique("/opt/homebrew/bin");
++    append_unique("/usr/local/bin");
++    for (const auto & dir : raw) {
++        append_unique(dir);
++    }
++    append_unique("/usr/bin");
++    append_unique("/bin");
++
++    std::string out;
++    for (size_t i = 0; i < ordered.size(); ++i) {
++        if (i > 0) out += ':';
++        out += ordered[i];
++    }
++    return out;
++}
++
++static std::vector<std::string> build_macos_tool_env() {
++    extern char ** environ;
++    std::vector<std::string> env;
++    bool replaced_path = false;
++    if (environ != nullptr) {
++        for (char ** p = environ; *p != nullptr; ++p) {
++            std::string entry(*p);
++            if (entry.rfind("PATH=", 0) == 0) {
++                env.push_back("PATH=" + normalize_macos_tool_path(entry.substr(5)));
++                replaced_path = true;
++            } else {
++                env.push_back(std::move(entry));
++            }
++        }
++    }
++    if (!replaced_path) {
++        env.push_back("PATH=" + normalize_macos_tool_path(""));
++    }
++    return env;
++}
++#endif
++
+ // shared subprocess execution helper, used by both the local and the isolate-backed tools_io implementations.
+ // combine_stderr=false when the raw stdout bytes must not be tainted by stderr, e.g. reading file contents.
+ static tools_io::exec_result run_subprocess(
+@@ -203,7 +268,15 @@ static tools_io::exec_result run_subprocess(
+         options |= subprocess_option_combined_stdout_stderr;
+     }
+ 
+-    if (!proc.create(args, options, {}, cwd.empty() ? nullptr : cwd.c_str())) {
++    std::vector<std::string> child_env;
++#if defined(__APPLE__)
++    child_env = build_macos_tool_env();
++    if (!child_env.empty()) {
++        options &= ~subprocess_option_inherit_environment;
++    }
++#endif
++
++    if (!proc.create(args, options, child_env, cwd.empty() ? nullptr : cwd.c_str())) {
+         res.output = "failed to spawn process";
+         return res;
+     }
+diff --git a/vendor/sheredom/subprocess.h b/vendor/sheredom/subprocess.h
+index 67420c103..df6f54c6f 100644
+--- a/vendor/sheredom/subprocess.h
++++ b/vendor/sheredom/subprocess.h
+@@ -1387,8 +1387,10 @@ cleanup:
+   int exec_errfd[2] = {-1, -1};
+ #else
+   int actions_created = 0;
++  int attr_created = 0;
+   int posix_error;
+   posix_spawn_file_actions_t actions;
++  posix_spawnattr_t attr;
+ #endif
+ 
+   async_no_wait = subprocess_option_enable_async_no_wait ==
+@@ -1477,6 +1479,7 @@ cleanup:
+        threaded process only such functions may be called before exec. */
+     int child_errno;
+ 
++    (void)setpgid(0, 0);
+     close(exec_errfd[0]);
+ 
+     if ((-1 == dup2(stdinfd[0], STDIN_FILENO)) ||
+@@ -1550,6 +1553,7 @@ cleanup:
+   }
+ 
+   /* Parent. */
++  (void)setpgid(child, child);
+   close(exec_errfd[1]);
+   exec_errfd[1] = -1;
+ 
+@@ -1589,6 +1593,37 @@ cleanup:
+   }
+   actions_created = 1;
+ 
++  posix_error = posix_spawnattr_init(&attr);
++  if (0 != posix_error) {
++    saved_errno = posix_error;
++    result = subprocess_error_from_errno(posix_error);
++    if (subprocess_error_unknown == result) {
++      result = subprocess_error_spawn;
++    }
++    goto cleanup;
++  }
++  attr_created = 1;
++
++  posix_error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
++  if (0 != posix_error) {
++    saved_errno = posix_error;
++    result = subprocess_error_from_errno(posix_error);
++    if (subprocess_error_unknown == result) {
++      result = subprocess_error_spawn;
++    }
++    goto cleanup;
++  }
++
++  posix_error = posix_spawnattr_setpgroup(&attr, 0);
++  if (0 != posix_error) {
++    saved_errno = posix_error;
++    result = subprocess_error_from_errno(posix_error);
++    if (subprocess_error_unknown == result) {
++      result = subprocess_error_spawn;
++    }
++    goto cleanup;
++  }
++
+   // Set working directory
+   if (process_cwd) {
+ #if SUBPROCESS_ADDCHDIR_IS_POSIX
+@@ -1705,7 +1740,7 @@ cleanup:
+   if (subprocess_option_search_user_path ==
+       (options & subprocess_option_search_user_path)) {
+     posix_error = posix_spawnp(&child, commandLine[0], &actions,
+-                               SUBPROCESS_NULL,
++                               &attr,
+                                SUBPROCESS_CONST_CAST(char *const *, commandLine),
+                                used_environment);
+     if (0 != posix_error) {
+@@ -1729,7 +1764,7 @@ cleanup:
+     }
+ #endif
+     posix_error = posix_spawn(&child, commandLine[0], &actions,
+-                              SUBPROCESS_NULL,
++                              &attr,
+                               SUBPROCESS_CONST_CAST(char *const *, commandLine),
+                               used_environment);
+     if (0 != posix_error) {
+@@ -1830,6 +1865,9 @@ cleanup:
+     exec_errfd[1] = -1;
+   }
+ #else
++  if (attr_created) {
++    posix_spawnattr_destroy(&attr);
++  }
+   if (actions_created) {
+     posix_spawn_file_actions_destroy(&actions);
+   }
+@@ -1837,6 +1875,7 @@ cleanup:
+ 
+   if (0 != result) {
+     if (child) {
++      kill(-child, 9);
+       kill(child, 9);
+       waitpid(child, SUBPROCESS_NULL, 0);
+     }
+@@ -2012,7 +2051,13 @@ int subprocess_terminate(struct subprocess_s *const process) {
+   return success_terminate;
+ #else
+   int result;
+-  result = kill(process->child, 9);
++  if (process->child <= 0) {
++    return -1;
++  }
++  result = kill(-process->child, 9);
++  if (0 != result) {
++    result = kill(process->child, 9);
++  }
+   return result;
+ #endif
+ }

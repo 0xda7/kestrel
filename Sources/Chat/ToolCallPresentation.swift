@@ -83,6 +83,17 @@ struct ToolCallPresentation: Equatable {
             return ToolCallPresentation(kind: .dateTime, title: "Date and time", path: nil,
                                         code: nil, language: "text", detail: nil,
                                         edits: [], result: result)
+        case ChatToolsService.webSearchToolName:
+            let query = string(args, keys: ["query", "q"])
+            return ToolCallPresentation(kind: .search,
+                                        title: query.map { "Web search: \($0)" } ?? "Web search",
+                                        path: nil, code: query, language: "text",
+                                        detail: args["domain"] as? String, edits: [], result: result)
+        case ChatToolsService.webFetchToolName:
+            let targetURL = string(args, keys: ["url"])
+            return ToolCallPresentation(kind: .read, title: "Fetch web page", path: targetURL,
+                                        code: nil, language: "markdown", detail: nil,
+                                        edits: [], result: result)
         default:
             if call.name.localizedCaseInsensitiveContains("search") {
                 let query = string(args, keys: ["query", "q", "search_query"])

@@ -334,12 +334,12 @@ enum SettingsKeys {
     /// (see its sibling above).
     static let imagenCanvasGrid = "imagenCanvasGrid"
 
-    /// A stale "lang" value from pre-English-only builds lingers in upgraded
-    /// defaults; Server.swift no longer reads it (English is hardcoded), so a
-    /// stored "es" is ignored rather than honored. Injectable (T4-3 H4) so
-    /// the one-shot launch-heal record can be checked against a suite.
+    /// Sweeps stale upgrade keys (`"lang"` from pre-English-only builds and
+    /// `"chatAgentEngine"` from pre-0.93.13 Merlin toggle builds). Injectable
+    /// (T4-3 H4) so the one-shot launch-heal record can be checked against a suite.
     static func clearStaleLanguage(in defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: "lang")
+        defaults.removeObject(forKey: "chatAgentEngine")
     }
 
     /// Tunable option keys (engine / GPU / inference / chat). Resetting clears these

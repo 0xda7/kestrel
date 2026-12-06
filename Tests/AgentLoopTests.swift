@@ -56,7 +56,13 @@ final class AgentLoopTests: CheckCase {
     /// definition would be dropped at registration, silently disabling the
     /// tool; this pins the definitions themselves.
     func testAllShippedToolSchemasValidate() {
-        for info in [JavaScriptSandboxService.tool] + ChatMemoryService.tools {
+        let shipped = [
+            JavaScriptSandboxService.tool,
+            ChatToolsService.builtinDatetimeTool,
+            ChatToolsService.builtinWebSearchTool,
+            ChatToolsService.builtinWebFetchTool,
+        ] + ChatMemoryService.tools
+        for info in shipped {
             XCTAssertEqual(ChatToolsService.schemaProblems(for: info), [],
                            "\(info.name): \(ChatToolsService.schemaProblems(for: info).joined(separator: "; "))")
         }

@@ -272,6 +272,8 @@ struct MessageBubble: View, Equatable {
                 .padding(.horizontal, 13).padding(.vertical, 10)
                 .background(isUser ? AnyShapeStyle(.tint.opacity(0.17)) : AnyShapeStyle(.quaternary.opacity(0.5)),
                             in: RoundedRectangle(cornerRadius: 16))
+                .onAppear { expandReasoningIfNeeded() }
+                .onChange(of: streaming) { _, _ in expandReasoningIfNeeded() }
 
                 if !streaming { actionsRow }
             }
@@ -309,6 +311,13 @@ struct MessageBubble: View, Equatable {
             if let result = call.result { sections.append("[tool_result]\n\(result)") }
         }
         return sections.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    private func expandReasoningIfNeeded() {
+        let parts = message.parts
+        if !streaming, parts.thinking != nil, parts.body.isEmpty, (message.toolCalls ?? []).isEmpty {
+            thinkExpanded = true
+        }
     }
 }
 

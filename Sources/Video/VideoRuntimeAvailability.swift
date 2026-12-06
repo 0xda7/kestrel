@@ -6,7 +6,7 @@ import Foundation
 
 enum VideoRuntimeAvailability {
     static var executableDirectories: [String] {
-        var values = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"]
+        var values = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
         if let bundled = Bundle.main.resourceURL?.appendingPathComponent("bin").path {
             values.insert(bundled, at: 0)
         }

@@ -219,20 +219,6 @@ extension ChatStore {
             // instead of running the legacy text-side rescue.
             var grammarConstrained = false
 
-            func composed() -> String {
-                // Inline reasoning (the engine runs --reasoning-format none
-                // for these models) leaves the LFM thought channel inside
-                // `content`. Split it so the transcript stores a clean
-                // answer and the thought collapses into the UI's thought
-                // bubble instead of showing raw channel syntax (the
-                // 2026-10-23 "raw <|channel>thought" transcripts).
-                let (inline, clean) = Self.splitInlineChannelThought(accumulator.visible)
-                let reasoning = accumulator.reasoning + inline
-                guard !reasoning.isEmpty else { return clean }
-                return "<think>" + reasoning
-                    + (clean.isEmpty ? "" : "</think>" + clean)
-            }
-
             func flush() {
                 let now = Date()
                 let interval: TimeInterval = {
@@ -297,7 +283,11 @@ extension ChatStore {
                             availableTools.removeAll { $0.usesCwd }
                         }
                     }
-                    if toolsEnabled { availableTools.append(ChatToolsService.builtinDatetimeTool) }
+                    if toolsEnabled {
+                        availableTools.append(ChatToolsService.builtinDatetimeTool)
+                        availableTools.append(ChatToolsService.builtinWebSearchTool)
+                        availableTools.append(ChatToolsService.builtinWebFetchTool)
+                    }
                     if javaScriptEnabled { availableTools.append(JavaScriptSandboxService.tool) }
                     if memoryToolsEnabled {
                         if convMessageCount >= 6 {
@@ -624,8 +614,10 @@ extension ChatStore {
                 return dt > 0.4 && nTokens > 1 ? Double(nTokens) / dt : nil
             }
             let ttft: Double? = tFirst.map { $0.timeIntervalSince(tSent) * 1000 }
-            let hasVisibleAnswer = !accumulator.visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let streamedText = hasVisibleAnswer ? composed() : ""
+            let finalized = Self.finalizedStreamedText(visible: accumulator.visible,
+                                                       reasoning: accumulator.reasoning)
+            let hasVisibleAnswer = finalized.hasVisibleAnswer
+            let streamedText = finalized.text
             let finalUsage = accumulator.usage
             let finalAccept = accumulator.mtpAccept
             let finalTimings: ChatTimings? = {
@@ -636,7 +628,7 @@ extension ChatStore {
             let finalFinishReason = accumulator.finishReason
             let wasCancelled = cancelled
             let didReportError = reportedError
-            let hadReasoning = !accumulator.reasoning.isEmpty
+            let hadReasoning = finalized.hadReasoning
             var rescuedToolCalls = accumulator.toolCalls.filter { !$0.name.isEmpty }
             var displayText = streamedText
             if ToolCallRescue.shouldRescue(channelToolCalls: accumulator.toolCalls,
@@ -682,7 +674,7 @@ extension ChatStore {
                                 : accumulator.reasoning
                             displayText = rawReasoning.isEmpty
                                 ? cleanVisible
-                                : "<think>" + rawReasoning + (cleanVisible.isEmpty ? "" : "</think>" + cleanVisible)
+                                : "<think>" + rawReasoning + "</think>" + cleanVisible
                         } else {
                             displayText = cleanVisible
                         }
@@ -1185,6 +1177,30 @@ extension ChatStore {
     /// resending now works). English-only: agent-reaching text.
     nonisolated static let toolsRejectedMessage =
         "This model writes tool calls in the wrong shape and the engine stopped the answer; tools are now off for it — send again."
+
+    nonisolated static func finalizedStreamedText(visible: String, reasoning: String)
+        -> (text: String, hasVisibleAnswer: Bool, hadReasoning: Bool) {
+        // Inline reasoning (the engine runs --reasoning-format none for these
+        // models) leaves the LFM thought channel inside `content`. Split it so
+        // the transcript stores a clean answer and the thought collapses into
+        // the UI's thought bubble instead of showing raw channel syntax.
+        let (inlineThought, cleanVisible) = splitInlineChannelThought(visible)
+        let combinedReasoning = reasoning + inlineThought
+        let hasVisibleAnswer = !cleanVisible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hadReasoning = !combinedReasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !hasVisibleAnswer && !hadReasoning {
+            return ("", false, false)
+        }
+        if !hadReasoning {
+            return (cleanVisible, true, false)
+        }
+        // Always close `</think>` even when `cleanVisible` is empty so
+        // `ChatMessage.parts` extracts `thinking` cleanly and `requestHistory`
+        // (which reads `m.parts.body`) omits reasoning-only turns from future prompts.
+        return ("<think>" + combinedReasoning + "</think>" + cleanVisible,
+                hasVisibleAnswer,
+                true)
+    }
 
     nonisolated static func emptyResponseMessage(finishReason: String?) -> String {
         if finishReason == "length" {
