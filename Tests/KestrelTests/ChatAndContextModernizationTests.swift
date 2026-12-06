@@ -483,6 +483,15 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(ServerSettings.loopedUbatchCap(forModel: looped.path, gpuVRAMMB: 8192), 256)
         XCTAssertNil(ServerSettings.loopedUbatchCap(forModel: looped.path, gpuVRAMMB: 16384))
     }
+
+    func testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools() {
+        let family = MerlinProfileStore.detectFamily(modelName: "Liquid-Fusion-VL-2B-Q8_0.gguf")
+        XCTAssertEqual(family, "lfm3")
+        let profile = MerlinProfileStore().profile(for: "/Users/admin/models/Liquid-Fusion-VL-2B-Q8_0.gguf")
+        XCTAssertEqual(profile.family, "lfm3")
+        XCTAssertEqual(profile.toolCallMode, .nativeTools)
+        XCTAssertEqual(profile.minCompletionTokens, MerlinModelProfile.sparkReasoningFloor)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -510,5 +519,6 @@ extension ChatAndContextModernizationTests {
             .init(name: "testEstimatorExcludesLazyPLEAndUsesExpertPoolOn8GBGPU") { $0.testEstimatorExcludesLazyPLEAndUsesExpertPoolOn8GBGPU() },
             .init(name: "testStrataPLESidecarFilteredFromModels") { try $0.testStrataPLESidecarFilteredFromModels() },
             .init(name: "testLoopedArchitectureCapsMicroBatchOn8GBVRAM") { try $0.testLoopedArchitectureCapsMicroBatchOn8GBVRAM() },
+            .init(name: "testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools") { $0.testLiquidFusionMerlinProfileDetectedAsLfm3NativeTools() },
         ])
 }

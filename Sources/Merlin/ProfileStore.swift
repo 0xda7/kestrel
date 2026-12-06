@@ -269,6 +269,7 @@ public final class MerlinProfileStore: @unchecked Sendable {
             ("gemma4", "gemma-4"),
             ("gemma-3", "gemma-3"),
             ("gemma3", "gemma-3"),
+            ("liquid-fusion", "lfm3"),
             ("lfm3", "lfm3"),
             ("lfm2.5", "lfm2.5"),
             ("nemotron", "nemotron"),
