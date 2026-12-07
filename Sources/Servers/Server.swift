@@ -847,12 +847,15 @@ final class ServerController: ObservableObject {
                     propsComponents.host = "127.0.0.1"
                     propsComponents.port = port
                     propsComponents.path = "/props"
-                    if let propsURL = propsComponents.url,
-                       let (propsData, _) = try? await URLSession.shared.data(from: propsURL),
-                       let props = try? JSONSerialization.jsonObject(with: propsData) as? [String: Any],
-                       let generation = props["default_generation_settings"] as? [String: Any],
-                       let engineCtx = generation["n_ctx"] as? Int, engineCtx > 0 {
-                        ServerSettings.publishLiveCtx(engineCtx, port: port)
+                    if let propsURL = propsComponents.url {
+                        let propsReq = EngineHTTP.request(url: propsURL, method: "GET", timeout: 10,
+                                                          apiKey: ServerSettings.activeAPIKey())
+                        if let (propsData, _) = try? await EngineHTTP.session.data(for: propsReq),
+                           let props = try? JSONSerialization.jsonObject(with: propsData) as? [String: Any],
+                           let generation = props["default_generation_settings"] as? [String: Any],
+                           let engineCtx = generation["n_ctx"] as? Int, engineCtx > 0 {
+                            ServerSettings.publishLiveCtx(engineCtx, port: port)
+                        }
                     }
                     return
                 }

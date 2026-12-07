@@ -103,6 +103,11 @@ public struct KestrelApp: App {
         // reads it. Deliberately outside the one-shot record: this
         // migration is self-retiring (it deletes its own key) and cheap.
         DflashLegacyMigration.run(in: UserDefaults.standard)
+
+        // Sweep legacy Merlin toggle key on upgrades even when legacyLaunchHealsSwept was already set.
+        if UserDefaults.standard.object(forKey: "chatAgentEngine") != nil {
+            UserDefaults.standard.removeObject(forKey: "chatAgentEngine")
+        }
     }
 
     @AppStorage(SettingsKeys.appAccent) private var appAccentRaw = AppTheme.defaultKey

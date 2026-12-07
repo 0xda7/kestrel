@@ -563,6 +563,97 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertEqual(hits[0].url, "https://swift.org/")
         XCTAssertEqual(hits[0].snippet, "The Swift Programming Language & Compiler")
     }
+
+    func testPrimaryPortEmbeddingsFlagDoesNotStripAgentToolsOrJinja() throws {
+        let primaryPort = ServerSettings.fromDefaults().port
+        var primary = makeSettings(modelPath: "/tmp/model.gguf", ctx: 8192, automatic: false)
+        primary.port = primaryPort
+        primary.embeddings = true
+        primary.agentToolsEnabled = true
+        primary.uiMcpProxy = true
+        primary.jinja = false
+
+        let args = primary.arguments
+        XCTAssertFalse(args.contains("--embeddings"), "primary port never runs as embeddings-only")
+        XCTAssertTrue(args.contains("--jinja"), "primary port with agent tools must pass --jinja even when embeddings=true")
+        XCTAssertTrue(args.contains("--tools"), "primary port with agent tools must pass --tools")
+        let toolsIdx = try XCTUnwrap(args.firstIndex(of: "--tools"))
+        XCTAssertEqual(args[toolsIdx + 1], "all")
+        XCTAssertTrue(args.contains("--ui-mcp-proxy"))
+    }
+
+    func testClampedReasoningBudgetAndDryAntiLoopFloor() {
+        XCTAssertEqual(ChatStore.clampedReasoningBudget(for: "off", maxTokens: 4096), 0)
+        XCTAssertEqual(ChatStore.clampedReasoningBudget(for: "high", maxTokens: 4096), 3072)
+        XCTAssertEqual(ChatStore.clampedReasoningBudget(for: "default", maxTokens: 4096), 3072)
+        XCTAssertEqual(ChatStore.clampedReasoningBudget(for: "low", maxTokens: 4096), 512)
+        XCTAssertEqual(ChatStore.clampedReasoningBudget(for: "high", maxTokens: 16384), 8192)
+
+        let defaultSampling = ChatSamplingSettings()
+        let localThinking = ChatStore.effectiveDryParameters(
+            sampling: defaultSampling, thinkingActive: true, remote: false)
+        XCTAssertEqual(localThinking.multiplier, 0.8, accuracy: 0.001)
+        XCTAssertEqual(localThinking.base, 1.75, accuracy: 0.001)
+        XCTAssertEqual(localThinking.allowedLength, 3)
+        XCTAssertEqual(localThinking.penaltyLastN, 256)
+
+        var customSampling = ChatSamplingSettings()
+        customSampling.dryMultiplier = 1.2
+        customSampling.dryAllowedLength = 4
+        customSampling.dryPenaltyLastN = 128
+        let explicit = ChatStore.effectiveDryParameters(
+            sampling: customSampling, thinkingActive: true, remote: false)
+        XCTAssertEqual(explicit.multiplier, 1.2, accuracy: 0.001)
+        XCTAssertEqual(explicit.allowedLength, 4)
+        XCTAssertEqual(explicit.penaltyLastN, 128)
+
+        let nonThinking = ChatStore.effectiveDryParameters(
+            sampling: defaultSampling, thinkingActive: false, remote: false)
+        XCTAssertEqual(nonThinking.multiplier, 0.0, accuracy: 0.001)
+
+        let remoteThinking = ChatStore.effectiveDryParameters(
+            sampling: defaultSampling, thinkingActive: true, remote: true)
+        XCTAssertEqual(remoteThinking.multiplier, 0.0, accuracy: 0.001)
+    }
+
+    func testEffectiveCacheTypesDowngradesTurboAndEqualizesOnAppleSiliconAndNonFaAmd() {
+        let appleSilicon = ServerSettings.effectiveCacheTypes(
+            forModel: "/tmp/MiniCPM5-15B-A2.5B.gguf",
+            k: "q8_0", v: "turbo4", faAmd: true, isAppleSilicon: true)
+        XCTAssertEqual(appleSilicon.k, "q8_0")
+        XCTAssertEqual(appleSilicon.v, "q8_0")
+
+        let noFaAmd = ServerSettings.effectiveCacheTypes(
+            forModel: "/tmp/MiniCPM5-15B-A2.5B.gguf",
+            k: "q8_0", v: "turbo4", faAmd: false, isAppleSilicon: false)
+        XCTAssertEqual(noFaAmd.k, "q8_0")
+        XCTAssertEqual(noFaAmd.v, "q8_0")
+
+        let amdFa = ServerSettings.effectiveCacheTypes(
+            forModel: "/tmp/MiniCPM5-15B-A2.5B.gguf",
+            k: "q8_0", v: "turbo4", faAmd: true, isAppleSilicon: false)
+        XCTAssertEqual(amdFa.k, "q8_0")
+        XCTAssertEqual(amdFa.v, "turbo4")
+    }
+
+    func testIntegratedIntelGPUForcesCPUOffload() {
+        let offloaded = ServerSettings.solveSafeNgl(
+            requestedNgl: 99,
+            totalLayers: 32,
+            vramGB: 1.5,
+            reserveGB: 0.25,
+            weightsGB: 1.1,
+            projectorGB: 0,
+            kvPerToken: 16384,
+            ctx: 2048,
+            ubatch: 512,
+            isMoE: false,
+            ncmoe: 0,
+            strictPrivateVRAM: false,
+            isIntegratedGPU: true
+        )
+        XCTAssertEqual(offloaded, 0)
+    }
 }
 
 extension ChatAndContextModernizationTests {
@@ -590,5 +681,9 @@ extension ChatAndContextModernizationTests {
             .init(name: "testFinalizedStreamedTextPreservesReasoningOnlyCompletion") { $0.testFinalizedStreamedTextPreservesReasoningOnlyCompletion() },
             .init(name: "testClearStaleLanguageAlsoRemovesLegacyChatAgentEngineKey") { $0.testClearStaleLanguageAlsoRemovesLegacyChatAgentEngineKey() },
             .init(name: "testBuiltinWebToolsSchemaSSRFAndHTMLMarkdownExtraction") { try $0.testBuiltinWebToolsSchemaSSRFAndHTMLMarkdownExtraction() },
+            .init(name: "testPrimaryPortEmbeddingsFlagDoesNotStripAgentToolsOrJinja") { try $0.testPrimaryPortEmbeddingsFlagDoesNotStripAgentToolsOrJinja() },
+            .init(name: "testClampedReasoningBudgetAndDryAntiLoopFloor") { $0.testClampedReasoningBudgetAndDryAntiLoopFloor() },
+            .init(name: "testEffectiveCacheTypesDowngradesTurboAndEqualizesOnAppleSiliconAndNonFaAmd") { $0.testEffectiveCacheTypesDowngradesTurboAndEqualizesOnAppleSiliconAndNonFaAmd() },
+            .init(name: "testIntegratedIntelGPUForcesCPUOffload") { $0.testIntegratedIntelGPUForcesCPUOffload() },
         ])
 }

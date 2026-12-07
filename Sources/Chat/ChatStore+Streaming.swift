@@ -275,12 +275,16 @@ extension ChatStore {
 
                 if availableTools.isEmpty {
                     if toolsEnabled, !remote {
-                        availableTools = try await ChatToolsService.list(port: port)
-                        // Without a selected conversation/project folder, remove
-                        // all cwd-scoped tools (read/glob/grep/get_info/edit/write/shell)
-                        // so the engine never inspects macOS root `/`.
-                        if toolCwd == nil {
-                            availableTools.removeAll { $0.usesCwd }
+                        do {
+                            availableTools = try await ChatToolsService.list(port: port)
+                            // Without a selected conversation/project folder, remove
+                            // all cwd-scoped tools (read/glob/grep/get_info/edit/write/shell)
+                            // so the engine never inspects macOS root `/`.
+                            if toolCwd == nil {
+                                availableTools.removeAll { $0.usesCwd }
+                            }
+                        } catch {
+                            AppLog.chat.warning("engine /tools unavailable (continuing with built-in/MCP tools): \(error.localizedDescription)")
                         }
                     }
                     if toolsEnabled {
@@ -381,6 +385,10 @@ extension ChatStore {
                         grammarConstrained = true
                     }
                 }
+                let dry = Self.effectiveDryParameters(
+                    sampling: sampling,
+                    thinkingActive: localSupportsThinking && !reasoningOff,
+                    remote: remote)
                 var body: [String: Any] = [
                     "messages": requestMessages,
                     "stream": true,
@@ -397,11 +405,11 @@ extension ChatStore {
                     "typ_p": sampling.typicalP,
                     "presence_penalty": sampling.presencePenalty,
                     "frequency_penalty": sampling.frequencyPenalty,
-                    "dry_multiplier": sampling.dryMultiplier,
-                    "dry_base": sampling.dryBase,
-                    "dry_allowed_length": sampling.dryAllowedLength,
+                    "dry_multiplier": dry.multiplier,
+                    "dry_base": dry.base,
+                    "dry_allowed_length": dry.allowedLength,
                     // settings saved before the engine rejected negatives still hold -1
-                    "dry_penalty_last_n": max(0, sampling.dryPenaltyLastN),
+                    "dry_penalty_last_n": dry.penaltyLastN,
                     "backend_sampling": sampling.backendSampling,
                     "seed": sampling.seed,
                     "max_tokens": sentMaxTokens,
@@ -455,7 +463,8 @@ extension ChatStore {
                             kwargs["reasoning_effort"] = sampling.reasoningEffort
                         }
                         body["chat_template_kwargs"] = kwargs
-                        if let budget = Self.reasoningBudget(for: sampling.reasoningEffort) {
+                        if let budget = Self.clampedReasoningBudget(for: sampling.reasoningEffort,
+                                                                   maxTokens: sentMaxTokens) {
                             body["thinking_budget_tokens"] = budget
                         }
                         body["reasoning_control"] = true

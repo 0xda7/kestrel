@@ -9,6 +9,13 @@ import Darwin
 struct GGUFMetadata: Sendable {
     fileprivate let strings: [String: String]
     fileprivate let integerValues: [String: UInt64]
+    fileprivate let floatValues: [String: Double]
+
+    init(strings: [String: String], integerValues: [String: UInt64], floatValues: [String: Double] = [:]) {
+        self.strings = strings
+        self.integerValues = integerValues
+        self.floatValues = floatValues
+    }
 
     func string(for key: String) -> String? {
         strings[key]
@@ -18,6 +25,11 @@ struct GGUFMetadata: Sendable {
         let value = integerValues[suffix]
             ?? integerValues.first(where: { $0.key.hasSuffix(".\(suffix)") })?.value
         return value.flatMap(UInt32.init(exactly:))
+    }
+
+    func float(forSuffix suffix: String) -> Double? {
+        floatValues[suffix]
+            ?? floatValues.first(where: { $0.key.hasSuffix(".\(suffix)") })?.value
     }
 
     /// Quantization declared by the GGUF header. This is more reliable than
@@ -258,6 +270,7 @@ enum GGUFMetadataCache {
 
         var strings: [String: String] = [:]
         var integerValues: [String: UInt64] = [:]
+        var floatValues: [String: Double] = [:]
 
         for _ in 0..<metadataCount {
             guard let key = cursor.readString(maxLength: 1 << 20),
@@ -269,7 +282,7 @@ enum GGUFMetadataCache {
                 if let fileType = cursor.findUInt32MetadataValue(for: "general.file_type") {
                     integerValues["general.file_type"] = UInt64(fileType)
                 }
-                return GGUFMetadata(strings: strings, integerValues: integerValues)
+                return GGUFMetadata(strings: strings, integerValues: integerValues, floatValues: floatValues)
             }
 
             switch valueType {
@@ -291,6 +304,9 @@ enum GGUFMetadataCache {
             case 5:
                 guard let value = cursor.readInt32() else { return nil }
                 if value >= 0 { integerValues[key] = UInt64(value) }
+            case 6:
+                guard let bits = cursor.readUInt32() else { return nil }
+                floatValues[key] = Double(Float(bitPattern: bits))
             case 8:
                 guard let value = cursor.readString(maxLength: 4 << 20) else { return nil }
                 strings[key] = value
@@ -300,12 +316,15 @@ enum GGUFMetadataCache {
             case 11:
                 guard let value = cursor.readInt64() else { return nil }
                 if value >= 0 { integerValues[key] = UInt64(value) }
+            case 12:
+                guard let bits = cursor.readUInt64() else { return nil }
+                floatValues[key] = Double(bitPattern: bits)
             default:
                 guard cursor.skipValue(type: valueType) else { return nil }
             }
         }
 
-        return GGUFMetadata(strings: strings, integerValues: integerValues)
+        return GGUFMetadata(strings: strings, integerValues: integerValues, floatValues: floatValues)
     }
 
     /// The other files of a split GGUF, in order. The first part carries the metadata and no

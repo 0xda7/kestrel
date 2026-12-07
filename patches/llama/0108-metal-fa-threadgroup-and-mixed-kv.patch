@@ -1,0 +1,41 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index fddfafc35..af571a8a6 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -2248,9 +2248,13 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+             // AMD dGPUs report no simdgroup_mm and miscompile the upstream vec kernel, so FA is
+             // allowed only for the KV pairs our own vec kernel instantiates. This sits before
+             // the K==V gate because that kernel takes K and V independently.
+-            const bool fa_amd_width_ok = dev->props.simd_width == 32
+-                ? has_simdgroup_reduction
+-                : wave64_decode;
++            // Intel iGPUs (e.g. UHD 630) also lack simdgroup_mm and match simd_width == 32,
++            // but cap threadgroups below the 512 threads fa_amd requires; falling back at
++            // encode time hits GGML_ASSERT(K == V), so exclude Intel here in supports_op.
++            const bool fa_amd_is_intel = strstr(dev->props.desc, "Intel") != NULL;
++            const bool fa_amd_width_ok = !fa_amd_is_intel &&
++                dev->mtl_device.maxThreadsPerThreadgroup.width >= 512 &&
++                (dev->props.simd_width == 32 ? has_simdgroup_reduction : wave64_decode);
+             const char * fa_amd_env = KESTREL_ENV("KESTREL_FA_AMD");
+             if (fa_amd_env != NULL && strcmp(fa_amd_env, "0") != 0 &&
+                 !has_simdgroup_mm && fa_amd_width_ok &&
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index cc98b4312..feb15b089 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -4920,9 +4920,12 @@ int ggml_metal_op_flash_attn_ext(ggml_metal_op_t ctx, int idx) {
+     }
+     // wave32 rides on simdgroup_reduction; wave64 uses the _w64 instantiations and
+     // is gated by wave64_decode (simdgroup_reduction is forced off there).
+-    const bool fa_amd_width_ok = props_dev->simd_width == 32
+-        ? props_dev->has_simdgroup_reduction
+-        : props_dev->wave64_decode;
++    // Match supports_op: exclude Intel iGPUs so they never enter fa_amd and fall through to GGML_ASSERT(K == V).
++    const bool fa_amd_is_intel = strstr(props_dev->desc, "Intel") != NULL;
++    const bool fa_amd_width_ok = !fa_amd_is_intel &&
++        (props_dev->simd_width == 32
++            ? props_dev->has_simdgroup_reduction
++            : props_dev->wave64_decode);
+     // sparse attention (QSA / DeepSeek-V4): the mask already carries the selection, the
+     // index kernel compacts it and the vec kernel walks the list instead of the whole cache
+     const int amd_n_kv_max = ggml_metal_op_flash_attn_ext_n_kv_max_sparse(op);

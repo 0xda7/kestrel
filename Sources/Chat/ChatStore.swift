@@ -22,6 +22,45 @@ final class ChatStore: ObservableObject {
         default: nil
         }
     }
+
+    /// Clamps the reasoning budget below `maxTokens` while reserving room for a
+    /// visible answer, so reasoning models (e.g. MiniCPM5, Qwen3.5) close `</think>`
+    /// instead of spending 100% of `max_tokens` inside thought tokens.
+    nonisolated static func clampedReasoningBudget(for effort: String, maxTokens: Int) -> Int? {
+        if effort == "off" { return 0 }
+        guard maxTokens > 0 else { return reasoningBudget(for: effort) }
+        let answerReserve = maxTokens >= 512 ? max(256, maxTokens / 4) : max(64, maxTokens / 3)
+        let ceiling = max(64, maxTokens - answerReserve)
+        if let explicit = reasoningBudget(for: effort) {
+            return min(explicit, ceiling)
+        }
+        return ceiling
+    }
+
+    /// Applies a gentle, code-safe DRY repetition floor during local reasoning
+    /// turns when the user has not configured custom DRY (`dryMultiplier == 0`),
+    /// preventing degenerate `<think>` loops (e.g. MiniCPM5) while keeping explicit
+    /// user settings and remote providers untouched.
+    nonisolated static func effectiveDryParameters(
+        sampling: ChatSamplingSettings,
+        thinkingActive: Bool,
+        remote: Bool
+    ) -> (multiplier: Double, base: Double, allowedLength: Int, penaltyLastN: Int) {
+        if !remote && thinkingActive && sampling.dryMultiplier == 0 {
+            return (
+                multiplier: 0.8,
+                base: max(1.05, sampling.dryBase),
+                allowedLength: max(3, sampling.dryAllowedLength),
+                penaltyLastN: max(256, sampling.dryPenaltyLastN)
+            )
+        }
+        return (
+            multiplier: sampling.dryMultiplier,
+            base: sampling.dryBase,
+            allowedLength: sampling.dryAllowedLength,
+            penaltyLastN: max(0, sampling.dryPenaltyLastN)
+        )
+    }
     static var configuredAgentTurnLimit: Int {
         max(1, SettingsNumericCoercion.int(SettingsKeys.chatAgenticMaxTurns, default: ChatDefaults.agenticMaxTurns))
     }

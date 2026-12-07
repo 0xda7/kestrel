@@ -371,14 +371,24 @@ struct ServerSettings {
     static let dynamicMoeTensorOverride = #"\.ffn_(up|down|gate|gate_up)_(ch|)exps=MTL0"#
     static let kvCacheTypes = ["f16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl", "turbo4", "turbo3"]
 
-    /// Gemma attention takes flash-attention paths that fall through to the
-    /// generic Metal kernel, which requires K and V to share a type — a mixed
-    /// pair aborts the whole engine at load (GGML_ASSERT in ggml-metal-ops,
-    /// observed twice 2026-10-14 with gemma-4-12b + q8_0/q4_0). The turbo vec
-    /// kernels that tolerate mixed pairs never engage for gemma, so its K and
-    /// V are equalized at launch on the smaller of the two types.
+    /// Gemma (and any model with attention logit softcapping, or non-AMD-FA / Apple Silicon
+    /// paths) falls through to the generic Metal kernel, which requires K and V to share a type
+    /// and does not support TurboQuant KV.
     static func kvTypesMustMatch(forModel path: String) -> Bool {
-        path.lowercased().contains("gemma")
+        if path.lowercased().contains("gemma") { return true }
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path),
+              let meta = GGUFMetadataCache.metadata(at: path) else { return false }
+        if let arch = meta.string(for: "general.architecture")?.lowercased(),
+           arch == "gemma2" || arch == "gemma3" || arch == "gemma4" {
+            return true
+        }
+        if let softcap = meta.float(forSuffix: "attention.final_logit_softcapping"), softcap > 0 {
+            return true
+        }
+        if let softcap = meta.float(forSuffix: "attention.logit_softcap"), softcap > 0 {
+            return true
+        }
+        return false
     }
 
     var usesTurboKV: Bool {
@@ -542,8 +552,18 @@ struct ServerSettings {
     /// that post-equalization pair. Benchmark records, labels and shares
     /// read it so they describe what ran, not what was merely configured
     /// (the configured pair stays in `cacheTypeK`/`cacheTypeV`).
+    private var selectedGPUIsIntegrated: Bool {
+        guard !Self.isAppleSilicon else { return false }
+        let gpus = ServerController.availableGPUs()
+        let selected = selectedGPUIndices
+        guard !selected.isEmpty else { return false }
+        return selected.allSatisfy { idx in gpus.first { $0.index == idx }?.isIntegrated == true }
+    }
+
     var effectiveCacheTypes: (k: String, v: String) {
-        Self.effectiveCacheTypes(forModel: modelPath, k: cacheTypeK, v: cacheTypeV)
+        Self.effectiveCacheTypes(forModel: modelPath, k: cacheTypeK, v: cacheTypeV,
+                                 faAmd: effectiveFaAmd && !selectedGPUIsIntegrated,
+                                 isAppleSilicon: Self.isAppleSilicon)
     }
 
     /// `effectiveCacheTypes` keyed by an explicit model path, so callers that
@@ -551,8 +571,28 @@ struct ServerSettings {
     /// against its own model — the instance property keys on `modelPath`,
     /// which is empty in router mode and would never equalize anything.
     static func effectiveCacheTypes(forModel path: String, k: String, v: String) -> (k: String, v: String) {
-        guard k != v, kvTypesMustMatch(forModel: path) else { return (k, v) }
-        return Estimator.kvTypeScale(v) < Estimator.kvTypeScale(k) ? (v, v) : (k, k)
+        effectiveCacheTypes(forModel: path, k: k, v: v, faAmd: true, isAppleSilicon: false)
+    }
+
+    /// Full hardware- and kernel-aware KV pair resolver: downgrades `turbo*`
+    /// to `q8_0` when AMD FlashAttention is unavailable (Apple Silicon, `faAmd=false`,
+    /// or unsupported head dims) and equalizes mixed pairs whenever generic Metal
+    /// FA requires `K == V`.
+    static func effectiveCacheTypes(forModel path: String, k: String, v: String,
+                                    faAmd: Bool,
+                                    isAppleSilicon: Bool = ServerSettings.isAppleSilicon) -> (k: String, v: String) {
+        var ek = k
+        var ev = v
+        let fileExists = !path.isEmpty && FileManager.default.fileExists(atPath: path)
+        let turboUnsupportedForFile = fileExists && !modelSupportsTurboKV(at: path)
+        if isAppleSilicon || !faAmd || turboUnsupportedForFile {
+            if ek.hasPrefix("turbo") { ek = "q8_0" }
+            if ev.hasPrefix("turbo") { ev = "q8_0" }
+        }
+        guard ek != ev, (isAppleSilicon || !faAmd || kvTypesMustMatch(forModel: path)) else {
+            return (ek, ev)
+        }
+        return Estimator.kvTypeScale(ev) < Estimator.kvTypeScale(ek) ? (ev, ev) : (ek, ek)
     }
 
     /// Average scale of a K/V pair. `ModelSpec.kvBytesPerToken` counts K and V
@@ -605,11 +645,11 @@ struct ServerSettings {
         // Chat tooling is mutually exclusive with --embeddings by construction:
         // an embeddings-dedicated context has no sampler chain or grammar
         // support, so any chat/tool request against it fails with HTTP 400
-        // "Failed to initialize samplers, failed to parse grammar" (the
-        // 2026-10-14 incident: an added decision-model card launched with
-        // --embeddings --jinja --tools all --ui-mcp-proxy). Applies to any
-        // server whose embeddings toggle is on, primary or added.
-        let chatToolingBlocked = embeddings
+        // "Failed to initialize samplers, failed to parse grammar".
+        // Primary port (8080) never passes --embeddings (line below), so only
+        // secondary dedicated embeddings servers block chat tooling.
+        let embeddingsActive = embeddings && port != Self.fromDefaults().port
+        let chatToolingBlocked = embeddingsActive
         if (jinja || mmproj != nil) && !chatToolingBlocked { args.append("--jinja") }
         if effCacheTypeK != "f16" { args += ["-ctk", effCacheTypeK] }
         if effCacheTypeV != "f16" { args += ["-ctv", effCacheTypeV] }
@@ -635,7 +675,7 @@ struct ServerSettings {
         // and the load-time warmup can abort the engine outright. It stays
         // available for a dedicated second RAG server — never on the primary
         // server the native chat talks to.
-        if embeddings && port != Self.fromDefaults().port {
+        if embeddingsActive {
             args.append("--embeddings")
         }
         if agentToolsEnabled && !chatToolingBlocked {
@@ -768,7 +808,9 @@ struct ServerSettings {
                                          weightsGB: Double, projectorGB: Double,
                                          kvPerToken: Double, ctx: Int, ubatch: Int,
                                          isMoE: Bool, ncmoe: Int,
-                                         strictPrivateVRAM: Bool = false) -> Int {
+                                         strictPrivateVRAM: Bool = false,
+                                         isIntegratedGPU: Bool = false) -> Int {
+        if isIntegratedGPU { return 0 }
         guard requestedNgl >= 99, totalLayers > 0, vramGB > 0, weightsGB > 0,
               !(isMoE && ncmoe > 0) else { return requestedNgl }
         let kvGB = kvPerToken > 0 ? (kvPerToken * Double(ctx) / 1_073_741_824) : 0
@@ -784,6 +826,9 @@ struct ServerSettings {
     /// GPU layers passed to `llama-server` (`ngl` unless full offload would
     /// overcommit discrete GPU VRAM, in which case layers are bounded safely).
     var effectiveNgl: Int {
+        // Intel integrated Metal drivers (e.g. UHD 630) corrupt activations on ggml-metal
+        // even with FA off and f16 KV; force CPU offload so explicit iGPU pins stay coherent.
+        if selectedGPUIsIntegrated && !routerMode { return 0 }
         guard ngl >= 99, !modelPath.isEmpty, !routerMode else { return ngl }
         let selectedIndices = selectedGPUIndices
         let gpus = ServerController.availableGPUs().filter { selectedIndices.contains($0.index) }
@@ -933,7 +978,9 @@ struct ServerSettings {
             // gemma sections hit the same-type-requiring generic Metal kernel.
             // A mixed pair written raw here aborts that model's child engine
             // at load — the same GGML_ASSERT the launch path equalizes away.
-            let kv = Self.effectiveCacheTypes(forModel: path, k: cacheTypeK, v: cacheTypeV)
+            let kv = Self.effectiveCacheTypes(forModel: path, k: cacheTypeK, v: cacheTypeV,
+                                              faAmd: effectiveFaAmd && !selectedGPUIsIntegrated,
+                                              isAppleSilicon: Self.isAppleSilicon)
             let modelCtx = Self.routerCtx(forModel: path, requested: ctx, ncmoe: ncmoeByPath[path] ?? 0,
                                           kvScale: Self.kvScale(k: kv.k, v: kv.v),
                                           reserveMB: vramReserveMB,

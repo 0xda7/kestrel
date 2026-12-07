@@ -3,6 +3,21 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+Restored native Kestrel agent tools (`--jinja` / `--tools all`), eliminated MiniCPM5 `<think>` repetition loops, fixed Intel iGPU / Apple Silicon / Gemma mixed-KV crashes and Intel Metal corruption, and authenticated live `/props` polling.
+
+### Fixed
+
+- **Restored native agent tools and `--jinja` on the primary server (`ServerSettings`, `ChatStore+Streaming`)**:
+  prevented a saved `embeddings` UserDefaults toggle from stripping `--jinja`, `--tools all`, and `--ui-mcp-proxy` on the primary chat port (`8080`), and made engine `/tools` discovery non-fatal so built-in Swift tools (`get_datetime`, `web_search`, `web_fetch`, JS sandbox, memory, MCP) never abort chat sends.
+- **Stopped MiniCPM5 / reasoning-model `<think>` repetition loops (`ChatStore`, `ChatStore+Streaming`)**:
+  applied a gentle DRY repetition floor (`dry_multiplier=0.8`, `dry_base=1.75`, `dry_allowed_length=3`, `dry_penalty_last_n=256`) on local thinking turns when user DRY is disabled (`0`), and clamped `thinking_budget_tokens` below `max_tokens` so visible answers always have budget to complete cleanly.
+- **Fixed Intel iGPU, Apple Silicon, and Gemma mixed-KV crashes and Intel Metal corruption (`patches/llama/0108-metal-fa-threadgroup-and-mixed-kv.patch`, `ServerSettings`, `GGUFMetadata`)**:
+  matched Intel integrated GPUs by `props.desc` instead of `props.name` in `ggml-metal` to prevent `GGML_ASSERT(K == V)` `SIGABRT` crashes, downgraded `turbo*` KV / equalized mixed KV pairs on Apple Silicon, non-AMD, integrated, and Gemma softcap models, and forced CPU offload (`-ngl 0`) when an Intel integrated GPU is pinned to avoid Intel Metal activation corruption.
+- **Authenticated `/props` live context sync and retired legacy keys (`Server`, `KestrelApp`)**:
+  passed the active Bearer key to engine `/props` polling (fixing startup `unauthorized: Invalid API Key` warnings and restoring live `n_ctx` reporting) and cleared legacy `chatAgentEngine` UserDefaults keys unconditionally on upgrade.
+
 ## [0.93.14] - 2026-12-06
 
 Native Kestrel agent tool hardening, built-in `web_search` and `web_fetch` tools, thinking-only stream retention, and CI DMG smoke verification + CycloneDX SBOM (also shipping the `0.93.11`–`0.93.13` `lfm3vl`, `draft-mtp`, Merlin removal, and `minicpm5_moe` milestones in GitHub Releases).
