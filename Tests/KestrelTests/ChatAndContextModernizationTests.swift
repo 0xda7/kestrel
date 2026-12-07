@@ -553,6 +553,23 @@ final class ChatAndContextModernizationTests: CheckCase {
         XCTAssertFalse(parsed.markdown.contains("alert"))
         XCTAssertFalse(parsed.markdown.contains("display:none"))
 
+        let malformedHTML = """
+        <p>Safe lead</p>
+        <script>evil1()</script >
+        <SCRIPT type="text/javascript">evil2()</SCRIPT\n\t foo>
+        <!-- hidden comment --!>
+        <p>Middle text &amp;lt;script&amp;gt;</p>
+        <script>leaked_tail()
+        """
+        let malformedParsed = ChatWebTools.htmlToMarkdown(malformedHTML)
+        XCTAssertTrue(malformedParsed.markdown.contains("Safe lead"))
+        XCTAssertTrue(malformedParsed.markdown.contains("Middle text &lt;script&gt;"))
+        XCTAssertFalse(malformedParsed.markdown.contains("evil1"))
+        XCTAssertFalse(malformedParsed.markdown.contains("evil2"))
+        XCTAssertFalse(malformedParsed.markdown.contains("hidden comment"))
+        XCTAssertFalse(malformedParsed.markdown.contains("leaked_tail"))
+        XCTAssertEqual(ChatWebTools.decodeHTMLEntities("&amp;lt;script&amp;gt;"), "&lt;script&gt;")
+
         let ddgSample = """
         <div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fswift.org%2F&amp;rut=abc">Swift.org</a>
         <a class="result__snippet">The Swift Programming Language &amp; Compiler</a></div>

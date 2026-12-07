@@ -520,19 +520,9 @@ enum ChatWebTools {
             }
         }
 
-        var text = html
-        // Remove comments and non-content elements.
-        let stripPatterns = [
-            #"<!--.*?-->"#,
-            #"<script\b[^>]*>.*?</script>"#,
-            #"<style\b[^>]*>.*?</style>"#,
-            #"<noscript\b[^>]*>.*?</noscript>"#,
-            #"<svg\b[^>]*>.*?</svg>"#,
-            #"<template\b[^>]*>.*?</template>"#,
-        ]
-        for pattern in stripPatterns {
-            text = replacingRegex(pattern, in: text, with: " ")
-        }
+        // Remove HTML comments and non-content elements with a linear scanner
+        // (avoids regex tag-filter edge cases like </script > or </SCRIPT\t>).
+        var text = removeHTMLNonContentBlocks(html)
 
         // Convert headings <h1>..<h6>
         for level in 1...6 {
@@ -618,6 +608,139 @@ enum ChatWebTools {
         return (title, markdown)
     }
 
+    /// Linear O(n) stripper for HTML comments (`<!-- ... -->` / `--!>`) and non-content
+    /// elements (`script`, `style`, `noscript`, `svg`, `template`), handling malformed closing
+    /// tags such as `</script >`, `</SCRIPT\n\t>`, attributes containing `>`, self-closing
+    /// openings, and unclosed tags at EOF.
+    static func removeHTMLNonContentBlocks(_ html: String) -> String {
+        let scalars = Array(html.unicodeScalars)
+        let n = scalars.count
+        var out: [UnicodeScalar] = []
+        out.reserveCapacity(n)
+
+        func isHTMLSpace(_ s: UnicodeScalar) -> Bool {
+            s == " " || s == "\t" || s == "\n" || s == "\r" || s == "\u{000C}"
+        }
+        func isTagBoundary(_ idx: Int) -> Bool {
+            guard idx < n else { return true }
+            let s = scalars[idx]
+            return isHTMLSpace(s) || s == ">" || s == "/"
+        }
+        func matchASCIILower(_ start: Int, _ lower: [UnicodeScalar]) -> Bool {
+            guard start + lower.count <= n else { return false }
+            for k in 0..<lower.count {
+                var c = scalars[start + k].value
+                if c >= 65 && c <= 90 { c += 32 } // A-Z -> a-z
+                if c != lower[k].value { return false }
+            }
+            return true
+        }
+
+        let commentOpen = Array("<!--".unicodeScalars)
+        let blockedTags: [[UnicodeScalar]] = [
+            Array("script".unicodeScalars),
+            Array("style".unicodeScalars),
+            Array("noscript".unicodeScalars),
+            Array("svg".unicodeScalars),
+            Array("template".unicodeScalars),
+        ]
+
+        var i = 0
+        while i < n {
+            if scalars[i] != "<" {
+                out.append(scalars[i])
+                i += 1
+                continue
+            }
+
+            // 1. HTML comment: <!-- ... --> or WHATWG --!>
+            if matchASCIILower(i, commentOpen) {
+                var j = i + commentOpen.count
+                while j < n {
+                    if j + 2 < n && scalars[j] == "-" && scalars[j + 1] == "-" && scalars[j + 2] == ">" {
+                        j += 3
+                        break
+                    }
+                    if j + 3 < n && scalars[j] == "-" && scalars[j + 1] == "-" && scalars[j + 2] == "!" && scalars[j + 3] == ">" {
+                        j += 4
+                        break
+                    }
+                    j += 1
+                }
+                out.append(" ")
+                i = j
+                continue
+            }
+
+            // 2. Blocked element <script|style|noscript|svg|template ...> ... </tag...>
+            var matchedTag: [UnicodeScalar]?
+            for tag in blockedTags {
+                if matchASCIILower(i + 1, tag) && isTagBoundary(i + 1 + tag.count) {
+                    matchedTag = tag
+                    break
+                }
+            }
+
+            guard let tag = matchedTag else {
+                out.append(scalars[i])
+                i += 1
+                continue
+            }
+
+            // Advance through opening tag (respecting quoted attributes), stopping at '>' or EOF.
+            var j = i + 1 + tag.count
+            var quote: UnicodeScalar?
+            var closedOpening = false
+            var prevNonSpace: UnicodeScalar = " "
+            while j < n {
+                let s = scalars[j]
+                if let q = quote {
+                    if s == q { quote = nil }
+                } else {
+                    if s == "\"" || s == "'" {
+                        quote = s
+                    } else if s == ">" {
+                        closedOpening = true
+                        break
+                    } else if !isHTMLSpace(s) {
+                        prevNonSpace = s
+                    }
+                }
+                j += 1
+            }
+
+            out.append(" ")
+            if !closedOpening {
+                i = n
+                continue
+            }
+            let bodyStart = j + 1
+            if prevNonSpace == "/" {
+                i = bodyStart
+                continue
+            }
+
+            // Scan forward for </tag followed by whitespace, '>', or '/' and consume through '>'.
+            var k = bodyStart
+            var nextPos = n
+            while k + 1 + tag.count < n {
+                if scalars[k] == "<" && scalars[k + 1] == "/" &&
+                    matchASCIILower(k + 2, tag) && isTagBoundary(k + 2 + tag.count) {
+                    var end = k + 2 + tag.count
+                    while end < n && scalars[end] != ">" {
+                        end += 1
+                    }
+                    nextPos = end < n ? end + 1 : n
+                    break
+                }
+                k += 1
+            }
+            i = nextPos
+        }
+
+        return String(String.UnicodeScalarView(out))
+    }
+
     private static func replacingRegex(_ pattern: String, in text: String, with template: String) -> String {
         guard let regex = try? NSRegularExpression(
             pattern: pattern,
@@ -637,7 +760,6 @@ enum ChatWebTools {
 
     static func decodeHTMLEntities(_ text: String) -> String {
         var result = text
-            .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")
@@ -664,7 +786,9 @@ enum ChatWebTools {
                 }
             }
         }
-        return result
+        // Decode &amp; last so double-encoded sequences like &amp;lt;script&amp;gt;
+        // are unescaped once instead of turning into raw markup.
+        return result.replacingOccurrences(of: "&amp;", with: "&")
     }
 
     private static func decodeText(data: Data, response: HTTPURLResponse) -> String {
