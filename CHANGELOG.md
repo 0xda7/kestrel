@@ -3,7 +3,7 @@
 All notable changes to Kestrel are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.93.15] - 2026-12-07
 
 Restored native Kestrel agent tools (`--jinja` / `--tools all`), eliminated MiniCPM5 `<think>` repetition loops, fixed Intel iGPU / Apple Silicon / Gemma mixed-KV crashes and Intel Metal corruption, and authenticated live `/props` polling.
 

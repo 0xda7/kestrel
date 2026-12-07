@@ -11,8 +11,8 @@ identifiers:
 repository-code: "https://github.com/0xda7/kestrel"
 url: "https://northlatchlabs.com/kestrel"
 license: GPL-3.0-or-later
-version: "0.93.14"
-date-released: '2026-12-06'
+version: "0.93.15"
+date-released: '2026-12-07'
 keywords:
   - large language models
   - inference
